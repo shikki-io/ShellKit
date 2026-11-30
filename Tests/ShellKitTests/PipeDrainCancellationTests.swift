@@ -60,7 +60,7 @@ final class PipeDrainCancellationTests: XCTestCase {
             // `next()` yields `T??` — one Optional for "the group is empty",
             // one for the sleeper's `nil`. Flatten, or the closure's result
             // type does not match and the TEST TARGET does not compile.
-            let first = await group.next()
+            let first: T? = await group.next()
             group.cancelAll()
             return first
         }
