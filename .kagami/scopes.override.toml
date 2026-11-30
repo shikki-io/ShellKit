@@ -6,8 +6,16 @@ name = "ShellKit"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
-type_patterns = ["TimedShellExecutorTests"]
-test_file_patterns = ["**/ShellKitTests/TimedShellExecutorTests.swift"]
+# `PipeDrainCancellationTests` added 2026-11-30: the drain is
+# TimedShellExecutor's own type, and its suite was in NO scope's population —
+# so the five tests that prove the continuation rewrite cannot double-resume
+# or hang were measured by nothing. A scope verdict is evidence only once the
+# named test is in the resolved population.
+type_patterns = ["TimedShellExecutorTests", "PipeDrainCancellationTests"]
+test_file_patterns = [
+    "**/ShellKitTests/TimedShellExecutorTests.swift",
+    "**/ShellKitTests/PipeDrainCancellationTests.swift",
+]
 expected_test_min = 12
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor: pipe/deadlock, timeout, concurrency cap, exit codes, and the launch plan (absolute executable execs directly so DYLD_* survive)."

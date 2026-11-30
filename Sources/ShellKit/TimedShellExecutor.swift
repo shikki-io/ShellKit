@@ -310,33 +310,25 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         //
         // Guard against double-resume: terminationHandler can fire in a narrow
         // window even if proc.run() throws synchronously on some error paths.
-        final class ResumeGuard: @unchecked Sendable {
-            private let lock = NSLock()
-            private var resumed = false
-            var isResumed: Bool {
-                lock.lock()
-                defer { lock.unlock() }
-                return resumed
-            }
-
-            func tryResume(_ body: () -> Void) {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !resumed else { return }
-                resumed = true
-                body()
-            }
-        }
-        let guard_ = ResumeGuard()
+        // One `LockedBox` instead of a bespoke `@unchecked Sendable` class per
+        // flag (review threads r4738026059 / r4738033569). The CAS still runs
+        // under one acquisition — `withLock` is what makes "resume exactly
+        // once" atomic with the flag recording it — and the justification now
+        // lives in `LockedBox` instead of being absent here.
+        let resumedBox = LockedBox(false)
 
         // Timeout watchdog: fires concurrently with the wait continuation.
         // SIGTERM → 1s grace → SIGKILL. Cannot be ignored or caught.
         // We use a nonisolated flag to communicate whether the timeout fired
         // before the process exited naturally.
-        final class TimeoutFlag: @unchecked Sendable {
-            var fired = false
-        }
-        let timeoutFlag = TimeoutFlag()
+        // This was `final class TimeoutFlag: @unchecked Sendable { var fired = false }`
+        // — a mutable `var` crossing tasks with NO LOCK AT ALL, written by the
+        // watchdog and read by the caller. `@unchecked` silenced the compiler
+        // about a genuine data race that happened to work because of the
+        // happens-before the `await` provided. Nobody flagged this one; it is
+        // the more dangerous of the two, because the pattern the operator's
+        // rule names (`@unchecked` + a lock) at least HAD the discipline.
+        let timeoutFlag = LockedBox(false)
 
         // H6 fix: drain pipes IN PARALLEL with the wait.
         // Reading pipes only after waitUntilExit() deadlocks when child
@@ -364,11 +356,16 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             // Timeout fired: set flag then kill.
             // SIGKILL causes NSTask to invoke terminationHandler, which resumes
             // the continuation — no explicit continuation.resume() needed here.
-            timeoutFlag.fired = true
+            // RESOLUTION, #21 x #25 (2026-11-30): `.set(true)` is #25's box API
+            // (`.fired` is no longer a member, so #21's spelling would not
+            // compile), and the ladder stays #21's SHARED async one.
+            timeoutFlag.set(true)
             // The async ladder (operator decision D4): graceful request, grace
             // period, escalate — and it reports which happened. `Thread.sleep`
             // here would park a cooperative thread, so this is the `await`
-            // variant, not the synchronous one wrapped in a Task.
+            // variant, not the synchronous one wrapped in a Task. #25's side
+            // hand-rolled SIGTERM + Task.sleep + forceKill inline, which is what
+            // D4 deleted from all three call sites.
             //
             // The outcome is not surfaced to `run`'s caller yet: a timeout is
             // already reported as `ShellError.timeout`, and widening that error
@@ -385,12 +382,12 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         do {
             kernelStatus = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32?, Error>) in
                 proc.terminationHandler = { _ in
-                    guard_.tryResume { continuation.resume(returning: nil) }
+                    resumedBox.claimOnce { continuation.resume(returning: nil) }
                 }
                 do {
                     try proc.run()
                 } catch {
-                    guard_.tryResume {
+                    resumedBox.claimOnce {
                         continuation.resume(throwing: ShellError.launchFailed(
                             args: args, underlying: error.localizedDescription
                         ))
@@ -399,9 +396,9 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 }
                 #if canImport(Glibc) || canImport(Musl)
                 Task.detached {
-                    while !guard_.isResumed {
+                    while !resumedBox.current {
                         if let status = proc.kernelReportedExitStatus {
-                            guard_.tryResume { continuation.resume(returning: status) }
+                            resumedBox.claimOnce { continuation.resume(returning: status) }
                             return
                         }
                         try? await Task.sleep(nanoseconds: 20_000_000)
@@ -423,8 +420,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         // hung the caller forever — the live-sampled `shi mop` gh-leg hang.
         let drainGraceTask = Task.detached {
             try? await Task.sleep(nanoseconds: UInt64(Self.drainGracePeriod * 1_000_000_000))
-            stdoutDrain.forceFinish()
-            stderrDrain.forceFinish()
+            await stdoutDrain.forceFinish()
+            await stderrDrain.forceFinish()
         }
         let stdout = await stdoutDrain.value()
         let stderr = await stderrDrain.value()
@@ -432,7 +429,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         let duration = Date().timeIntervalSince(start)
 
         // Detect timeout: flag was set by the watchdog before process exited.
-        if timeoutFlag.fired {
+        if timeoutFlag.current {
             throw ShellError.timeout(args: args, limit: timeout)
         }
 
@@ -449,79 +446,101 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 /// arrives (a daemonized grandchild holding the write-end).
 /// EOF (empty `availableData`) finishes naturally; `forceFinish()` finishes
 /// with whatever accumulated.
-private final class PipeDrain: @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer = Data()
-    private var finished = false
-    private var continuation: CheckedContinuation<Data, Never>?
-    private var pump: PipePump?
-    /// Live sink, called on the pump as each chunk lands.
-    ///
-    /// The drain ALREADY received chunks incrementally — it simply had no way
-    /// to hand them on, so every caller that needed live output (a 30s
-    /// `go test` re-emitting `-json`, a long build) had to bypass this
-    /// executor with a raw `Process`. That bypass is the whole reason
-    /// `runStreaming` exists.
-    private let onChunk: (@Sendable (Data) -> Void)?
+///
+/// ## Why this is an actor (review thread r4738033569)
+///
+/// It used to be `private final class PipeDrain: @unchecked Sendable` with an
+/// `NSLock` guarding `buffer`, `finished`, `pump` **and a stored
+/// `CheckedContinuation<Data, Never>`**. That last one is the sharp edge the
+/// operator's rule is pointed at, and it is not a style question:
+///
+///   * resume it twice and the process **traps** at runtime;
+///   * resume it zero times and the caller **hangs forever**;
+///   * only lock discipline stood between those two, and a convention is
+///     exactly what the next edit breaks silently.
+///
+/// It had a live instance of the second failure already: `value()` stored the
+/// continuation in a single `var`, so a second caller would overwrite the
+/// first — dropping a continuation that could then never be resumed.
+///
+/// The continuation is gone. Ingress is an `AsyncStream` the pump yields into
+/// (synchronous, `Sendable`, and **FIFO from a single producer** — `PipePump`
+/// is one reader thread, or one `readabilityHandler` per handle), and the
+/// result is a `Task` that `value()` awaits. Awaiting a task's value is
+/// idempotent by construction: N callers get the same bytes and there is no
+/// resume to double. `AsyncStream.Continuation.finish()` is likewise
+/// idempotent, so `forceFinish()` is safe to call repeatedly and safe to race
+/// with EOF.
+///
+/// The pump itself never escapes the actor — it is an isolated `let`, so there
+/// is no non-`Sendable` capture to launder and no reason for an `@unchecked`
+/// conformance anywhere in this type.
+///
+/// `internal`, not `private`, for one reason: the property that matters here —
+/// that a double finish and a concurrent double `value()` cannot trap or hang —
+/// is only assertable from a test. See `PipeDrainCancellationTests`.
+actor PipeDrain {
+    /// FIFO ingress. The pump yields here; nothing else does.
+    private let ingress: AsyncStream<Data>.Continuation
+    /// The pump, owned by this actor and never handed out.
+    private let pump: PipePump
+    /// The single consumer, created on first `value()`.
+    private var accumulation: Task<Data, Never>?
+    /// The stream, moved into the consumer exactly once.
+    private var stream: AsyncStream<Data>?
 
     init(handle: FileHandle, onChunk: (@Sendable (Data) -> Void)? = nil) {
-        self.onChunk = onChunk
-        let pump = PipePump(
+        let (stream, ingress) = AsyncStream<Data>.makeStream(of: Data.self, bufferingPolicy: .unbounded)
+        self.stream = stream
+        self.ingress = ingress
+        // Both closures capture ONLY `Sendable` values — the continuation and
+        // the caller's `@Sendable` sink. Capturing `self` here would make the
+        // pump's synchronous callback reach an actor, which is the `Task { }`
+        // per chunk that reorders output; see `LockedBox`'s header.
+        self.pump = PipePump(
             handle: handle,
-            onChunk: { [weak self] chunk in
-                guard let self else { return }
-                self.lock.lock()
-                self.buffer.append(chunk)
-                self.lock.unlock()
-                // Outside the lock: a slow consumer must not stall the drain,
-                // which is what re-introduces the pipe-deadlock class (H6).
-                self.onChunk?(chunk)
+            onChunk: { chunk in
+                ingress.yield(chunk)
+                // Outside the accumulation: a slow consumer must not stall the
+                // drain, which is what re-introduces the pipe-deadlock class (H6).
+                onChunk?(chunk)
             },
-            onEnd: { [weak self] in
-                self?.finish() // EOF — all write-ends closed.
-            }
+            onEnd: { ingress.finish() }  // EOF — all write-ends closed.
         )
-        lock.lock()
-        self.pump = pump
-        lock.unlock()
         pump.start()
     }
 
     /// Finish with the accumulated data regardless of EOF (post-exit grace).
+    ///
+    /// Idempotent, and safe to race with EOF: `finish()` on an
+    /// `AsyncStream.Continuation` that has already finished is a no-op.
     func forceFinish() {
-        finish()
+        ingress.finish()
     }
 
-    private func finish() {
-        lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
-        finished = true
-        let cont = continuation
-        continuation = nil
-        let data = buffer
-        let pump = self.pump
-        self.pump = nil
-        lock.unlock()
-        pump?.stop(waiting: false)
-        cont?.resume(returning: data)
-    }
-
-    /// Await the drained data. Resolves on EOF or forceFinish, whichever first.
+    /// Await the drained data. Resolves on EOF or `forceFinish()`, whichever
+    /// comes first. Safe to call from several tasks: they await one `Task` and
+    /// receive the same bytes.
     func value() async -> Data {
-        await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
-            lock.lock()
-            if finished {
-                let data = buffer
-                lock.unlock()
-                c.resume(returning: data)
-                return
-            }
-            continuation = c
-            lock.unlock()
+        if let accumulation {
+            return await accumulation.value
         }
+        // `self` is an actor, so this captures a `Sendable` value only.
+        let task = Task { await self.accumulate() }
+        accumulation = task
+        return await task.value
+    }
+
+    /// The one consumer of the stream. Isolated, so there is exactly one.
+    private func accumulate() async -> Data {
+        guard let stream else { return Data() }
+        self.stream = nil
+        var buffer = Data()
+        for await chunk in stream {
+            buffer.append(chunk)
+        }
+        pump.stop(waiting: false)
+        return buffer
     }
 }
 
