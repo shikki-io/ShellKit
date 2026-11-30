@@ -58,9 +58,17 @@ final class PipeDrainCancellationTests: XCTestCase {
                 return nil
             }
             // `next()` yields `T??` — one Optional for "the group is empty",
-            // one for the sleeper's `nil`. Flatten, or the closure's result
-            // type does not match and the TEST TARGET does not compile.
-            let first: T? = await group.next()
+            // one for the sleeper's own `nil`. It must be flattened or the
+            // closure's result type does not match and the TEST TARGET does
+            // not compile.
+            //
+            // NOT `?? nil`: this repo's pre-commit hook auto-formats staged
+            // Swift, and it STRIPS `?? nil` as redundant coalescing. That
+            // silently reverted this exact fix twice — the commit kept the
+            // comment and dropped the code, and the only thing that noticed
+            // was kagami's BUILD_FAILED. `flatMap` says the same thing in a
+            // form the formatter leaves alone.
+            let first = await group.next().flatMap { $0 }
             group.cancelAll()
             return first
         }
