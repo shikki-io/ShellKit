@@ -1,9 +1,18 @@
+import CoreKitTestSupport
 import XCTest
 @testable import ShellKit
+
+// The existence probe below calls `kill(pid, 0)` and reads `errno`/`ESRCH`, so
+// this file needs a libc. All THREE arms, not two: the chain said Darwin/Glibc
+// until 2026-11-15, which is nothing on the static musl triple the fleet ships —
+// and the musl cross gate builds the library only, so it could never report a
+// test target that fails to compile. Caught by this suite's own rule 2.
 #if canImport(Darwin)
     import Darwin
 #elseif canImport(Glibc)
     import Glibc
+#elseif canImport(Musl)
+    import Musl
 #endif
 
 // MARK: - TimedShellExecutorTests
@@ -17,6 +26,39 @@ import XCTest
 //   4. Timeout actually SIGKILLs — process is gone after timeout
 
 final class TimedShellExecutorTests: XCTestCase {
+
+    // MARK: - Scratch space
+    //
+    // These two pid files WERE already cleaned, by a `defer` beside each
+    // declaration — unlike `DetachedProcessTests`, this file never leaked. What
+    // it did do is write into `NSTemporaryDirectory()` directly, which puts the
+    // path outside the per-run sandbox `TestScratch` manages and so outside
+    // anything `sweep` or `isInsideSandbox` can reason about. Both now go
+    // through `TestScratch`, and the per-declaration `defer`s are gone: the
+    // teardown below is the single owner of removal.
+    private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
+    private var createdDirs: [URL] = []
+
+    /// The path of a file inside a fresh scratch directory, recorded for teardown.
+    ///
+    /// Returns `String`, not `URL`: both callers interpolate it into an `sh -c`
+    /// script, and `URL.path` at the call site reads as though a URL were wanted.
+    private func scratchFilePath(_ name: String) throws -> String {
+        let dir = try scratchSpace.makeScratchDir(scope: "TimedShellExecutorTests")
+        createdDirs.append(dir)
+        return dir.appendingPathComponent(name).path
+    }
+
+    override func tearDownWithError() throws {
+        for dir in createdDirs {
+            try scratchSpace.removeScratchDir(dir)
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: dir.path),
+                "a scratch directory survived teardown: \(dir.path)")
+        }
+        createdDirs.removeAll()
+    }
+
     // MARK: - 1. Large stdout does not deadlock (H6 fix)
 
     ///
@@ -112,8 +154,7 @@ final class TimedShellExecutorTests: XCTestCase {
         // capture its PID via a pipe before timeout fires.
         //
         // Strategy: write PID to a temp file via sh -c, then timeout.
-        let pidFile = NSTemporaryDirectory() + "TimedShellExecutorTests-pid-\(UUID().uuidString).txt"
-        defer { try? FileManager.default.removeItem(atPath: pidFile) }
+        let pidFile = try scratchFilePath("pid.txt")
 
         do {
             _ = try await executor.run(
@@ -158,8 +199,7 @@ final class TimedShellExecutorTests: XCTestCase {
     /// zombie — shortly after the timeout error.
     func testTimeoutEscalatesToSigkillForAChildThatIgnoresSigterm() async throws {
         let executor = TimedShellExecutor(maxConcurrent: 4)
-        let pidFile = NSTemporaryDirectory() + "TimedShellExecutorTests-pid-\(UUID().uuidString).txt"
-        defer { try? FileManager.default.removeItem(atPath: pidFile) }
+        let pidFile = try scratchFilePath("pid.txt")
 
         let start = Date()
         do {

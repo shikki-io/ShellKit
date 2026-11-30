@@ -3,6 +3,8 @@ import Foundation
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #elseif canImport(WinSDK)
 import WinSDK
 #endif
@@ -143,6 +145,36 @@ public enum ExecutableResolver {
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
 ///   ``Process/forceKill()``.
+/// ## Why this stays a `final class` with `@unchecked Sendable`
+/// ## (review thread r4738026059)
+///
+/// The operator asked the same question here as on `PipeDrain`, and the answer
+/// is deliberately different: **this type is not converted to an actor.**
+///
+/// It owns a live `Process` and one precise teardown — close stdin, SIGTERM,
+/// wait ``terminationGrace``, SIGKILL, `waitForExit` to reap — which must run
+/// to completion on EVERY exit path, including cancellation and `deinit`. An
+/// actor puts a suspension point in front of that sequence. A task cancelled
+/// between SIGTERM and SIGKILL leaves the child alive and unreaped, which is
+/// the precise failure this type's own header says it prevents ("so no zombie
+/// is left behind, on every path"). `deinit` cannot `await` at all, so an actor
+/// could not run teardown from there even if cancellation were not a risk.
+///
+/// So the resource handle and the teardown stay **synchronous and
+/// resource-owning**, and what moved out is the only thing the lock was
+/// guarding: the two `Bool`s. They now live in ``LockedBox``, where the lock
+/// and the reason for it are stated once. This type holds no lock of its own.
+///
+/// What makes the conformance sound, rather than merely asserted:
+///   * every stored property is a `let` — `process`, the three handles, the
+///     pump, the sink, and the two boxes;
+///   * the only mutable state is inside those boxes, which serialise it;
+///   * `Process` and `FileHandle` are themselves safe for the operations used
+///     here (`terminate`, `waitForExit`, `close`), and `terminate()` is
+///     idempotent through the `tornDown` latch, so two threads racing it
+///     produce one teardown;
+///   * nothing hands out a reference to `process` or the handles, so no caller
+///     can mutate them behind the latch.
 public final class InteractiveProcess: @unchecked Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
@@ -155,12 +187,14 @@ public final class InteractiveProcess: @unchecked Sendable {
     private let stderrReader: FileHandle
     private let stderrPump: PipePump
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
-    private let lock = NSLock()
-    private var tornDown = false
+    /// Teardown-once latch. A `LockedBox` rather than a `var` behind this
+    /// type's own `NSLock` (review r4738026059): one lock, one justification,
+    /// stated in `LockedBox`.
+    private let tornDownBox = LockedBox(false)
     /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
     /// launched blocks forever — the first version of this type hung the
     /// whole test bundle from `deinit` after a failed spawn.
-    private var launched = false
+    private let launchedBox = LockedBox(false)
     #if os(Windows)
     /// Built once: on Windows every `FileHandle.fileDescriptor` allocates a
     /// fresh CRT descriptor over the same handle.
@@ -173,6 +207,22 @@ public final class InteractiveProcess: @unchecked Sendable {
     public var isRunning: Bool { !process.hasExited }
     /// Everything the child wrote to stderr so far (bounded), trimmed.
     public var stderrText: String { stderrSink.text() }
+
+    /// The descriptors this process owns, for asserting their flags.
+    ///
+    /// Internal rather than public: no consumer needs it, and it is named for
+    /// what it returns rather than for the test that reads it — a
+    /// `…ForTesting` accessor would make the test the API's reason to exist.
+    /// `LinuxHangRegressionTests` reads it to check `FD_CLOEXEC` on the LIVE
+    /// descriptors, which is the only way to prove the product sets the flag
+    /// rather than that a helper could set it.
+    var pipeDescriptors: [(name: String, fd: Int32)] {
+        [
+            ("stdin write", stdinWriter.fileDescriptor),
+            ("stdout read", stdoutReader.fileDescriptor),
+            ("stderr read", stderrReader.fileDescriptor),
+        ]
+    }
 
     /// Spawn `executablePath` with pipes on all three streams.
     ///
@@ -191,7 +241,7 @@ public final class InteractiveProcess: @unchecked Sendable {
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
-        #if canImport(Darwin) || canImport(Glibc)
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         // Same rule as TimedShellExecutor (W1.2): no pipe end leaks into the
         // next child we spawn, or a reader can wait on a stranger's copy.
         //
@@ -238,10 +288,12 @@ public final class InteractiveProcess: @unchecked Sendable {
 
         do {
             try proc.run()
-            launched = true
+            launchedBox.set(true)
         } catch {
             stderrPump.stop(waiting: true)
-            tornDown = true   // nothing to reap; deinit must not wait on it
+            // Nothing to reap, and `deinit` must not wait on a child that
+            // never launched: claim the latch so `terminate()` is a no-op.
+            tornDownBox.set(true)
             throw ShellError.launchFailed(args: [executablePath] + arguments, underlying: error.localizedDescription)
         }
     }
@@ -272,7 +324,7 @@ public final class InteractiveProcess: @unchecked Sendable {
     /// that holds stdout open and never answers cannot wedge the caller.
     /// - Returns: the line, or nil on EOF or deadline.
     public func readLine(deadline: Date) -> Data? {
-        #if canImport(Darwin) || canImport(Glibc)
+        #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         return readLinePOSIX(deadline: deadline)
         #elseif os(Windows)
         return readLineWindows(deadline: deadline)
@@ -281,7 +333,7 @@ public final class InteractiveProcess: @unchecked Sendable {
         #endif
     }
 
-    #if canImport(Darwin) || canImport(Glibc)
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
     /// `poll` for readability, then one byte: a line reader must not consume
     /// the byte after the newline, so it cannot read in blocks.
     private func readLinePOSIX(deadline: Date) -> Data? {
@@ -343,59 +395,71 @@ public final class InteractiveProcess: @unchecked Sendable {
 
     /// Close stdin, ask the child to stop, wait ``terminationGrace``, kill it
     /// if still alive, and reap. Idempotent; safe on every exit path.
-    public func terminate() {
-        lock.lock()
-        if tornDown { lock.unlock(); return }
-        tornDown = true
-        lock.unlock()
+    /// - Returns: what actually happened to the child — `.alreadyExited`,
+    ///   `.graceful` or `.hardTerminated`. Discardable, so existing callers keep
+    ///   compiling (operator decision D4, 2026-11-15).
+    @discardableResult
+    public func terminate() -> ProcessStopOutcome {
+        // The latch is taken under the box's lock and the teardown runs OUTSIDE
+        // it: holding a lock across SIGTERM + a 2 s grace + waitpid would
+        // serialise every caller behind the slowest kill.
+        //
+        // RESOLUTION, #21 x #25 (2026-11-30): both sides rewrote this method.
+        // #21 gave it a RETURN VALUE and delegated the kill ladder to the one
+        // shared `stopProcess`; #25 replaced the raw lock with `LockedBox`. Both
+        // are kept: the latch and the launched read come from #25, the public
+        // contract and the shared ladder from #21. Taking #25's inline ladder
+        // instead would have re-created exactly what D4 deleted.
+        guard tornDownBox.claimOnce({}) else { return .alreadyExited }
 
         stderrPump.stop(waiting: true)  // no read can race the close() below
         try? stdinWriter.close()
-        if launched {
-            if !process.hasExited {
-                process.terminate()                                   // SIGTERM (POSIX)
-                let grace = Date().addingTimeInterval(Self.terminationGrace)
-                while !process.hasExited, Date() < grace {
-                    Thread.sleep(forTimeInterval: 0.02)
-                }
-                if !process.hasExited {
-                    process.forceKill()                               // escalate
-                }
-            }
+        var outcome = ProcessStopOutcome.alreadyExited
+        if launchedBox.current {
+            // One shared implementation for all three subprocess shapes
+            // (operator decision D4): graceful request, grace period, escalate,
+            // and report which of those actually happened. Hand-rolling the
+            // ladder here is how this very method came to wrap its escalation in
+            // `#if canImport(Darwin)` while TimedShellExecutor's did not.
+            outcome = stopProcess(process, grace: Self.terminationGrace, poll: 0.02)
             _ = process.waitForExit()                                 // reap, always
         }
         try? stdoutReader.close()
         try? stderrReader.close()
+        return outcome
     }
 
-    private var isTornDown: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return tornDown
-    }
+    private var isTornDown: Bool { tornDownBox.current }
 }
 
 // MARK: - BoundedSink
 
 /// Thread-safe, bounded byte accumulator for a child's stderr.
-private final class BoundedSink: @unchecked Sendable {
-    private let lock = NSLock()
-    private var bytes = Data()
+///
+/// Fed from `PipePump`'s synchronous `onChunk` on the pump's reader thread, so
+/// it cannot be an actor without a `Task { }` per chunk — and tasks enqueued
+/// from one thread have no ordering guarantee, which would interleave the
+/// stderr bytes this type exists to collect in order. That is the exception the
+/// operator named, so the state stays lock-guarded — but in `LockedBox`, which
+/// means this type needs no `@unchecked Sendable` of its own: every stored
+/// property is now a `let` (review r4738026059).
+private final class BoundedSink: Sendable {
+    private let state = LockedBox(Data())
     private let capacity: Int
 
     init(capacity: Int) { self.capacity = capacity }
 
     func append(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        guard bytes.count < capacity else { return }
-        bytes.append(chunk.prefix(capacity - bytes.count))
+        let capacity = self.capacity
+        state.withLock { bytes in
+            guard bytes.count < capacity else { return }
+            bytes.append(chunk.prefix(capacity - bytes.count))
+        }
     }
 
     func text() -> String {
-        lock.lock()
-        let data = bytes
-        lock.unlock()
-        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        String(data: state.current, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 }

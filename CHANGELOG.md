@@ -3,6 +3,66 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.7.0 — 2026-11-30
+
+MINOR, by operator ruling: *"We just change minor and we gonna fix the delta on
+shikki."* The public API is in fact unchanged — see "Compatibility" — so the bump
+is conservative rather than permissive.
+
+**Linux consumers: this is the first usable release.** `v0.6.0` contains zero musl
+content, so 0.7.0 is not an increment for them, it is the start.
+
+### Added
+
+- `ShellKitPortability` scope (floor 16) gates `PlatformPathsTests.swift` and the
+  new portability suites, which belonged to no scope before and so were gated by
+  nothing on macOS.
+- `scripts/kagami-floors.sh` enforces every `expected_test_min` floor in
+  `.kagami/scopes.override.toml` on Linux CI. The Linux pipeline previously ran a
+  bare `swift test`, which is green whether 35 tests ran or 3 — a gate that could
+  not fail. The script READS the registry rather than restating it, so a floor
+  raised in the TOML is enforced on the next run with no second copy to drift.
+  kagami stays the macOS entry point: its `Package.swift` declares
+  `platforms: [.macOS(.v14)]` and cannot build in the CI container.
+- `LockedBox` and an internal `PipeDrain` actor — the one documented home for
+  lock-guarded state, replacing hand-rolled `@unchecked Sendable` boxes.
+
+### Changed
+
+- `DetachedProcess.terminate()` and `InteractiveProcess.terminate()` now return
+  `ProcessStopOutcome` (`.alreadyExited` / `.graceful` / `.hardTerminated`) so a
+  caller that cares whether the child ran its cleanup can ask instead of assuming.
+  Both are `@discardableResult`: **existing callers keep compiling unchanged.**
+- The kill ladder — graceful request, grace period, escalate — is now ONE shared
+  implementation (`stopProcess` / `stopProcessAsync`) instead of three hand-rolled
+  copies, one of which wrapped its escalation in `#if canImport(Darwin)` while
+  another did not.
+- Scratch directories in the test suite come from CoreKitTestSupport's
+  `TestScratch` and are removed, asserted by a test that fails if the cleanup is
+  skipped. `NSTemporaryDirectory()` call sites: 3 before, 0 now. `CoreKit` is a
+  TEST-ONLY dependency; the `ShellKit` library target names no dependency, so a
+  consumer links exactly what it linked before.
+
+### Fixed
+
+- `DetachedProcess.terminate()` held its lock across SIGTERM, the 2 s grace AND
+  SIGKILL, so a second caller blocked for the whole grace period only to do
+  nothing. The latch is now claimed under the lock and the kill runs outside it.
+- musl is the Linux target that ships; `v0.6.0` could not reach it.
+- A stop reports hard-terminated vs graceful and never mislabels a kill.
+
+### Compatibility
+
+Measured, not asserted: the public surface is **46 declarations before and after**,
+with **0 added, 0 removed and 0 changed** apart from the two `@discardableResult`
+return types above. `LockedBox` and `PipeDrain` are internal. No consumer needs a
+source change.
+
+Concurrency BEHAVIOUR does change — that is the point of the continuation and
+pipe-drain fixes — so a consumer with timing-sensitive or cancellation-sensitive
+use of `TimedShellExecutor` should exercise it rather than assume parity. That is a
+runtime consideration, not a source one.
+
 ## 0.6.0 — 2026-11-13
 
 Additive. No existing public API changed, so no consumer needs a source change.
