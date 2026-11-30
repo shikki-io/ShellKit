@@ -1,3 +1,4 @@
+import CoreKitTestSupport
 import XCTest
 @testable import ShellKit
 
@@ -10,11 +11,92 @@ import XCTest
 
 final class DetachedProcessTests: XCTestCase {
 
-    private func scratch(_ name: String) -> URL {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("ShellKit-DetachedProcessTests-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    // MARK: - Scratch space
+    //
+    // WHY NOT `NSTemporaryDirectory()`, WHICH THIS USED TO DO.
+    //
+    // The old helper built `NSTemporaryDirectory()/ShellKit-DetachedProcessTests-<UUID>`,
+    // created it, and returned a path inside it. Two tests call it, and NOTHING
+    // in this file removed anything: no `tearDown`, no `defer`, no `removeItem`.
+    // So every run of this suite left two directories behind for good — the same
+    // shape as the orphaned fixture dirs shikki#2011 shipped a policy for.
+    //
+    // `TestScratch` is CoreKit's answer, and its doc comment says so outright
+    // ("Replaces NSTemporaryDirectory"). It gives a per-package, per-run sandbox
+    // plus `removeScratchDir`, `sweep` and `isInsideSandbox` — the last of which
+    // is what lets `testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown` prove
+    // a directory is inside the managed sandbox rather than loose in /tmp.
+    private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
+
+    /// Every directory ``scratch(_:)`` has created, in creation order.
+    ///
+    /// Tracked rather than recomputed: `makeScratchDir(scope:)` yields a
+    /// DISTINCT directory per call, so there is no single path a teardown could
+    /// derive after the fact.
+    private var createdDirs: [URL] = []
+
+    /// A path inside a fresh scratch directory, recorded for teardown.
+    ///
+    /// Throwing, not `try?`: a scratch directory that cannot be created is a
+    /// broken fixture, and a test that proceeds with a path nothing backs fails
+    /// later with a message about the child process instead.
+    private func scratch(_ name: String) throws -> URL {
+        let dir = try scratchSpace.makeScratchDir(scope: "DetachedProcessTests")
+        createdDirs.append(dir)
         return dir.appendingPathComponent(name)
+    }
+
+    override func tearDownWithError() throws {
+        try removeScratchDirs()
+    }
+
+    /// Removes every directory ``scratch(_:)`` created, and ASSERTS each is gone.
+    ///
+    /// The assertion is the point. `tearDownWithError()` failing is a test
+    /// failure in XCTest, so a removal that silently stops working — a `try?`
+    /// swallowing an error, a sandbox path that moved — reds this suite instead
+    /// of quietly leaking again. Internal rather than private so the test below
+    /// can drive this exact method on a second instance.
+    func removeScratchDirs() throws {
+        for dir in createdDirs {
+            try scratchSpace.removeScratchDir(dir)
+            XCTAssertFalse(
+                FileManager.default.fileExists(atPath: dir.path),
+                "a scratch directory survived teardown: \(dir.path)")
+        }
+        createdDirs.removeAll()
+    }
+
+    // MARK: - 0. The cleanup contract itself, proven by running it
+
+    /// ACCEPTANCE for the scratch-directory change: cleanup is asserted by a
+    /// test, not promised by a comment.
+    ///
+    /// It drives the REAL `scratch(_:)` and the REAL `removeScratchDirs()` on a
+    /// second instance of this suite, so what it proves is the path every other
+    /// test takes rather than a re-implementation of it. Delete the
+    /// `removeScratchDir` call from `removeScratchDirs()` and this test fails on
+    /// the last assertion; replace `TestScratch` with a loose `/tmp` path and it
+    /// fails on `isInsideSandbox`.
+    func testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown() throws {
+        let probe = DetachedProcessTests()
+        let file = try probe.scratch("probe.log")
+        let dir = file.deletingLastPathComponent()
+
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: dir.path),
+            "makeScratchDir must create the directory it returns")
+        XCTAssertTrue(
+            probe.scratchSpace.isInsideSandbox(dir),
+            "a scratch dir must live in CoreKitTestSupport's sandbox, not loose in the temp dir: \(dir.path)")
+        XCTAssertEqual(probe.createdDirs, [dir], "the directory must be recorded for teardown")
+
+        try probe.removeScratchDirs()
+
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: dir.path),
+            "teardown must REMOVE the scratch dir — this is the leak this suite had: \(dir.path)")
+        XCTAssertTrue(probe.createdDirs.isEmpty, "the record must be cleared with the directories")
     }
 
     // MARK: - 1. The pid is available, which is the whole point
@@ -39,7 +121,7 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 3. Output to a file is appended, both streams, in order
 
     func testOutputGoesToTheFileAndAppends() async throws {
-        let log = scratch("dispatch.log")
+        let log = try scratch("dispatch.log")
         let first = try DetachedProcess(
             ["/bin/sh", "-c", "echo out; echo err 1>&2"], output: .file(log))
         let firstCode = await first.exitCode()
@@ -66,7 +148,7 @@ final class DetachedProcessTests: XCTestCase {
 
     func testArgumentsAreNotReparsedByAShell() async throws {
         // Through `sh -c` this would substitute a command. As argv it is text.
-        let log = scratch("argv.log")
+        let log = try scratch("argv.log")
         let child = try DetachedProcess(
             ["/bin/echo", "$(touch /tmp/shellkit-should-not-exist)"], output: .file(log))
         let code = await child.exitCode()

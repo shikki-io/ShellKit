@@ -32,7 +32,10 @@ package_path = "."
 test_target_name = "ShellKitTests"
 type_patterns = ["DetachedProcessTests", "DetachedProcess", "DetachedOutput"]
 test_file_patterns = ["**/ShellKitTests/DetachedProcessTests.swift"]
-expected_test_min = 8
+# 8 -> 9 on 2026-11-30: raised because a test was ADDED
+# (`testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown`, the acceptance for
+# the scratch-dir change), never to make a run fit an existing floor.
+expected_test_min = 9
 timeout_seconds = 600
 description = "ShellKit — DetachedProcess: pid for the reaper, chatty child never blocks, output to file or /dev/null, exit code, no shell re-parse, idempotent terminate. Run: kagami test --scope ShellKitDetached --strict"
 
