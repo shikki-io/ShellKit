@@ -57,6 +57,9 @@ final class PipeDrainCancellationTests: XCTestCase {
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 return nil
             }
+            // `next()` yields `T??` — one Optional for "the group is empty",
+            // one for the sleeper's `nil`. Flatten, or the closure's result
+            // type does not match and the TEST TARGET does not compile.
             let first = await group.next()
             group.cancelAll()
             return first
