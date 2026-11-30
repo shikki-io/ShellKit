@@ -30,7 +30,8 @@ import Foundation
 /// Where a detached child's stdout and stderr go. Never a pipe: nobody is
 /// reading one, and a full pipe stops the child.
 public enum DetachedOutput: Sendable, Equatable {
-    /// `/dev/null` — the dispatcher only cares that the child started.
+    /// The platform's null device (`/dev/null`, `NUL` on Windows) — the
+    /// dispatcher only cares that the child started.
     case discard
     /// Appended to this file, created if absent. Both streams, one file, so
     /// the interleaving the operator reads matches what the child printed.
@@ -38,19 +39,39 @@ public enum DetachedOutput: Sendable, Equatable {
 }
 
 /// A child started and deliberately not awaited.
+///
+/// ## Why `@unchecked Sendable` and not an actor (review r4738026059's rule,
+/// ## applied to the file the threads did not name)
+///
+/// The operator's three threads named `InteractiveProcess`, `TimedShellExecutor`
+/// and `PipeReading`. This type is the FOURTH copy of the same pattern in the
+/// same PR, and his standing instruction is that he should not be the mechanism
+/// that finds the next one — so it is swept here rather than left for a fifth
+/// thread.
+///
+/// The verdict matches ``InteractiveProcess`` for the same reason: this owns a
+/// live `Process` and a synchronous teardown — SIGTERM, a 2 s grace, SIGKILL —
+/// that must complete on every path. An actor would put a suspension point in
+/// front of it, and a task cancelled mid-grace leaves the child alive. So the
+/// handle and the teardown stay synchronous, and the only mutable state (the
+/// `reaped` latch) moved into ``LockedBox`` where the lock is justified once.
+///
+/// What makes the conformance sound: `process` is a `let` that never escapes,
+/// the latch is serialised by the box, and `terminate()` is idempotent through
+/// it — two threads racing it produce one teardown.
 public final class DetachedProcess: @unchecked Sendable {
     /// How long SIGTERM gets before SIGKILL. Same contract as ``InteractiveProcess``.
     public static let terminationGrace: TimeInterval = 2.0
 
     private let process: Process
-    private let lock = NSLock()
-    private var reaped = false
+    /// Reap-once latch. Was a `var` behind this type's own `NSLock`.
+    private let reapedBox = LockedBox(false)
 
     /// The spawned child's pid. Zero only if the spawn threw.
     public var processIdentifier: Int32 { process.processIdentifier }
 
     /// Whether the child is still running.
-    public var isRunning: Bool { process.isRunning }
+    public var isRunning: Bool { !process.hasExited }
 
     /// Spawn `args` and return without waiting.
     ///
@@ -74,7 +95,7 @@ public final class DetachedProcess: @unchecked Sendable {
         let executable = try Self.resolveExecutable(args)
         let sink = try Self.openSink(output, args: args)
 
-        let proc = Process()
+        let proc = Process()  // shi-doctor: process-bypass exempt — ShellKit is the subprocess primitive TimedShellExecutor is built on
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = Array(args.dropFirst())
         proc.standardInput = FileHandle.nullDevice
@@ -101,12 +122,14 @@ public final class DetachedProcess: @unchecked Sendable {
     // MARK: - Spawn inputs, one decision each
 
     /// An absolute `args[0]` is exec'd as given; a bare name is looked up on
-    /// `PATH` through ``ExecutableResolver``. Empty argv is a caller error.
+    /// `PATH` through ``ExecutableResolver``. What counts as absolute is the
+    /// platform's business (``PlatformPaths/isAbsolute(_:)``), not a `/` test.
+    /// Empty argv is a caller error.
     private static func resolveExecutable(_ args: [String]) throws -> String {
         guard let name = args.first, !name.isEmpty else {
             throw ShellError.launchFailed(args: args, underlying: "empty argv")
         }
-        if name.hasPrefix("/") { return name }
+        if PlatformPaths.isAbsolute(name) { return name }
         guard let found = ExecutableResolver.resolve(name) else {
             throw ShellError.launchFailed(args: args, underlying: "\(name) not found on PATH")
         }
@@ -146,30 +169,41 @@ public final class DetachedProcess: @unchecked Sendable {
     /// The child's exit code, awaited without blocking a cooperative thread.
     /// Returns immediately once the child has already exited.
     public func exitCode() async -> Int32 {
-        if !process.isRunning { return process.terminationStatus }
+        if let status = process.exitStatusIfExited { return status }
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async { [process] in
-                process.waitUntilExit()
-                continuation.resume(returning: process.terminationStatus)
+                continuation.resume(returning: process.waitForExit())
             }
         }
     }
 
-    /// SIGTERM, a grace period, then SIGKILL. Idempotent: a second call on an
+    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill()`` names
+    /// what each platform spells differently. Idempotent: a second call on an
     /// exited child does nothing.
-    public func terminate() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !reaped else { return }
-        reaped = true
-        guard process.isRunning else { return }
-        process.terminate()
-        let deadline = Date().addingTimeInterval(Self.terminationGrace)
-        while process.isRunning, Date() < deadline {
-            usleep(50_000)
-        }
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-        }
+    /// - Returns: what actually happened — `.alreadyExited`, `.graceful`, or
+    ///   `.hardTerminated`. Discardable, so every existing caller keeps
+    ///   compiling, but a caller that cares whether the child ran its cleanup
+    ///   can now ask instead of assuming (operator decision D4, 2026-11-15).
+    @discardableResult
+    public func terminate() -> ProcessStopOutcome {
+        // RESOLUTION, #21 x #25 (2026-11-30). Both sides rewrote this method and
+        // each fixed something the other did not:
+        //
+        //   · #21 gave it a RETURN VALUE and delegated the kill ladder to the one
+        //     shared `stopProcess` (D4), deleting a hand-rolled escalation.
+        //   · #25 replaced `lock`/`reaped` with `reapedBox` and moved the kill
+        //     OUTSIDE the lock — #21's side still held it across SIGTERM, the 2 s
+        //     grace AND SIGKILL, so a second caller blocked for the whole grace
+        //     period only to do nothing.
+        //
+        // Keeping #21's contract on top of #25's latch is the only combination
+        // that has both. It is also the only one that COMPILES: `lock` and
+        // `reaped` no longer exist on this type.
+        //
+        // A claim that succeeds on an already-exited child still reports
+        // `.alreadyExited`, which is the truth about the child rather than about
+        // this method.
+        guard reapedBox.claimOnce({}), !process.hasExited else { return .alreadyExited }
+        return stopProcess(process, grace: Self.terminationGrace)
     }
 }

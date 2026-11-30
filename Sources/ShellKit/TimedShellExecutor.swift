@@ -1,6 +1,12 @@
 import Foundation
 #if canImport(Darwin)
     import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#elseif canImport(WinSDK)
+    import WinSDK
 #endif
 
 // MARK: - TimedShellExecutor
@@ -62,6 +68,12 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// acquisition, the detached signal and the cancellation handler in both
     /// methods, which is two copies of the concurrency contract that would
     /// have had to be kept in step by hand.
+    ///
+    /// To receive live output as chunks arrive, call ``runStreaming`` directly
+    /// (via the `ShellExecutorProtocol` reference), or use the convenience
+    /// overload ``run(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` on this
+    /// concrete type. The full output is still returned in `ShellCommandResult`
+    /// so the caller can stream live AND inspect the buffer after exit.
     public func run(
         _ args: [String],
         cwd: String? = nil,
@@ -72,6 +84,38 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         try await runStreaming(
             args, cwd: cwd, env: env, timeout: timeout, stdin: stdin,
             onStdout: nil, onStderr: nil
+        )
+    }
+
+    /// Execute a command, forwarding live output as chunks arrive and
+    /// returning the full output at exit.
+    ///
+    /// Convenience overload of ``run(_:cwd:env:timeout:stdin:)`` on the
+    /// concrete type. Delegates to ``runStreaming`` — all timeout,
+    /// SIGTERM/SIGKILL escalation, concurrency-cap and pipe-deadlock
+    /// guarantees apply unchanged.
+    ///
+    /// - Note: `onStdout`/`onStderr` have no defaults here: they must be
+    ///   passed explicitly so Swift resolves this overload unambiguously from
+    ///   the five-parameter version. Pass `nil` for a channel you don't need.
+    ///
+    ///   This overload exists only on `TimedShellExecutor`, not on
+    ///   `ShellExecutorProtocol`. Callers holding a protocol reference call
+    ///   ``runStreaming`` directly; calling ``run`` through the protocol always
+    ///   buffers (sinks are nil). This is correct for test doubles, which have
+    ///   no live output to emit.
+    public func run(
+        _ args: [String],
+        cwd: String? = nil,
+        env: [String: String]? = nil,
+        timeout: TimeInterval = 10,
+        stdin: Data? = nil,
+        onStdout: (@Sendable (Data) -> Void)?,
+        onStderr: (@Sendable (Data) -> Void)?
+    ) async throws -> ShellCommandResult {
+        try await runStreaming(
+            args, cwd: cwd, env: env, timeout: timeout, stdin: stdin,
+            onStdout: onStdout, onStderr: onStderr
         )
     }
 
@@ -155,12 +199,59 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         public let arguments: [String]
     }
 
-    /// Pure and tested: absolute `args[0]` → direct exec; otherwise `/usr/bin/env`.
+    /// Pure and tested: absolute `args[0]` → direct exec; otherwise, on POSIX,
+    /// `/usr/bin/env`.
+    ///
+    /// Windows has no `env` to delegate the lookup to, so the lookup happens
+    /// here, through ``ExecutableResolver`` (which also tries the `PATHEXT`
+    /// suffixes, so `git` reaches `git.exe`). An unresolvable name is passed
+    /// through unchanged rather than guessed at: `Process.run()` then fails
+    /// with the launch error the caller needs to read, and this function stays
+    /// what its callers rely on — pure, and never a thrower.
     public static func launchPlan(for args: [String]) -> LaunchPlan {
-        guard let first = args.first, first.hasPrefix("/") else {
+        guard let first = args.first, PlatformPaths.isAbsolute(first) else {
+            #if os(Windows)
+            // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
+            guard let first = args.first, !first.isEmpty else {
+                return LaunchPlan(executable: "", arguments: args)
+            }
+            let executable = ExecutableResolver.resolve(first) ?? first
+            return LaunchPlan(executable: executable, arguments: Array(args.dropFirst()))
+            #else
             return LaunchPlan(executable: "/usr/bin/env", arguments: args)
+            #endif
         }
         return LaunchPlan(executable: first, arguments: Array(args.dropFirst()))
+    }
+
+    /// The child, configured but not launched: the launch plan, the working
+    /// directory and the environment. Extracted from ``spawnAndWait`` so that
+    /// function's branch count stays inside the project's lint budget — the
+    /// Windows arm of ``launchPlan(for:)`` pushed it one over.
+    private static func makeProcess(
+        args: [String],
+        cwd: String?,
+        env: [String: String]?
+    ) -> Process {
+        let proc = Process()
+        let plan = launchPlan(for: args)
+        proc.executableURL = URL(fileURLWithPath: plan.executable)
+        proc.arguments = plan.arguments
+
+        if let cwd {
+            proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        }
+
+        // A non-nil `environment` REPLACES the parent's, so extras are merged
+        // over a copy of it rather than assigned on their own.
+        if let extraEnv = env, !extraEnv.isEmpty {
+            var merged = ProcessInfo.processInfo.environment
+            for (key, value) in extraEnv {
+                merged[key] = value
+            }
+            proc.environment = merged
+        }
+        return proc
     }
 
     private static func spawnAndWait(
@@ -174,23 +265,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     ) async throws -> ShellCommandResult {
         let start = Date()
 
-        // Build the process.
-        let proc = Process()
-        let plan = launchPlan(for: args)
-        proc.executableURL = URL(fileURLWithPath: plan.executable)
-        proc.arguments = plan.arguments
-
-        if let cwd = cwd {
-            proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        }
-
-        if let extraEnv = env, !extraEnv.isEmpty {
-            var merged = ProcessInfo.processInfo.environment
-            for (k, v) in extraEnv {
-                merged[k] = v
-            }
-            proc.environment = merged
-        }
+        let proc = makeProcess(args: args, cwd: cwd, env: env)
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -201,12 +276,17 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         // for all N..N+78 children to close their inherited copy of the write-end.
         // macOS Pipe() does NOT set O_CLOEXEC by default; this is the root cause
         // that defeated PRs #585 → #596 → #657 → #714 → #719.
-        #if canImport(Darwin)
-            fcntl(stdoutPipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
-            fcntl(stderrPipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
-            fcntl(stdoutPipe.fileHandleForReading.fileDescriptor, F_SETFD, FD_CLOEXEC)
-            fcntl(stderrPipe.fileHandleForReading.fileDescriptor, F_SETFD, FD_CLOEXEC)
-        #endif
+        // Unconditional: `setCloseOnExec` lives in Platform/ and covers Darwin,
+        // Glibc AND Musl. This block was gated on `canImport(Darwin) ||
+        // canImport(Glibc)`, which is FALSE on the static musl triple that
+        // `shi ship --platform linux` produces (decision 7701c618) — so the
+        // cascade this comment describes was still live there, on the one Linux
+        // flavour we actually ship. v0.6.0 contains zero `canImport(Musl)`, and
+        // its Linux gate is native glibc (`swift:6.3-jammy`), which cannot see it.
+        setCloseOnExec(stdoutPipe.fileHandleForWriting.fileDescriptor)
+        setCloseOnExec(stderrPipe.fileHandleForWriting.fileDescriptor)
+        setCloseOnExec(stdoutPipe.fileHandleForReading.fileDescriptor)
+        setCloseOnExec(stderrPipe.fileHandleForReading.fileDescriptor)
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
 
@@ -230,27 +310,25 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         //
         // Guard against double-resume: terminationHandler can fire in a narrow
         // window even if proc.run() throws synchronously on some error paths.
-        final class ResumeGuard: @unchecked Sendable {
-            private let lock = NSLock()
-            private var resumed = false
-            func tryResume(_ body: () -> Void) {
-                lock.lock()
-                defer { lock.unlock() }
-                guard !resumed else { return }
-                resumed = true
-                body()
-            }
-        }
-        let guard_ = ResumeGuard()
+        // One `LockedBox` instead of a bespoke `@unchecked Sendable` class per
+        // flag (review threads r4738026059 / r4738033569). The CAS still runs
+        // under one acquisition — `withLock` is what makes "resume exactly
+        // once" atomic with the flag recording it — and the justification now
+        // lives in `LockedBox` instead of being absent here.
+        let resumedBox = LockedBox(false)
 
         // Timeout watchdog: fires concurrently with the wait continuation.
         // SIGTERM → 1s grace → SIGKILL. Cannot be ignored or caught.
         // We use a nonisolated flag to communicate whether the timeout fired
         // before the process exited naturally.
-        final class TimeoutFlag: @unchecked Sendable {
-            var fired = false
-        }
-        let timeoutFlag = TimeoutFlag()
+        // This was `final class TimeoutFlag: @unchecked Sendable { var fired = false }`
+        // — a mutable `var` crossing tasks with NO LOCK AT ALL, written by the
+        // watchdog and read by the caller. `@unchecked` silenced the compiler
+        // about a genuine data race that happened to work because of the
+        // happens-before the `await` provided. Nobody flagged this one; it is
+        // the more dangerous of the two, because the pattern the operator's
+        // rule names (`@unchecked` + a lock) at least HAD the discipline.
+        let timeoutFlag = LockedBox(false)
 
         // H6 fix: drain pipes IN PARALLEL with the wait.
         // Reading pipes only after waitUntilExit() deadlocks when child
@@ -278,30 +356,55 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             // Timeout fired: set flag then kill.
             // SIGKILL causes NSTask to invoke terminationHandler, which resumes
             // the continuation — no explicit continuation.resume() needed here.
-            timeoutFlag.fired = true
-            if proc.isRunning {
-                proc.terminate() // SIGTERM
-                try? await Task.sleep(nanoseconds: UInt64(Self.sigtermGracePeriod * 1_000_000_000))
-                if proc.isRunning {
-                    Darwin.kill(proc.processIdentifier, SIGKILL)
-                }
-            }
+            // RESOLUTION, #21 x #25 (2026-11-30): `.set(true)` is #25's box API
+            // (`.fired` is no longer a member, so #21's spelling would not
+            // compile), and the ladder stays #21's SHARED async one.
+            timeoutFlag.set(true)
+            // The async ladder (operator decision D4): graceful request, grace
+            // period, escalate — and it reports which happened. `Thread.sleep`
+            // here would park a cooperative thread, so this is the `await`
+            // variant, not the synchronous one wrapped in a Task. #25's side
+            // hand-rolled SIGTERM + Task.sleep + forceKill inline, which is what
+            // D4 deleted from all three call sites.
+            //
+            // The outcome is not surfaced to `run`'s caller yet: a timeout is
+            // already reported as `ShellError.timeout`, and widening that error
+            // to carry the stop outcome is a public API change that belongs with
+            // the consumer that needs it, not with this fix.
+            _ = await stopProcessAsync(proc, grace: Self.sigtermGracePeriod)
         }
 
+        // The continuation yields the exit status when the kernel reported it
+        // before Foundation did (Linux, descendant holding Foundation's exit
+        // descriptor — see Process.kernelReportedExitStatus), nil when
+        // Foundation's own terminationHandler fired (always, on Darwin).
+        let kernelStatus: Int32?
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            kernelStatus = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32?, Error>) in
                 proc.terminationHandler = { _ in
-                    guard_.tryResume { continuation.resume() }
+                    resumedBox.claimOnce { continuation.resume(returning: nil) }
                 }
                 do {
                     try proc.run()
                 } catch {
-                    guard_.tryResume {
+                    resumedBox.claimOnce {
                         continuation.resume(throwing: ShellError.launchFailed(
                             args: args, underlying: error.localizedDescription
                         ))
                     }
+                    return
                 }
+                #if canImport(Glibc) || canImport(Musl)
+                Task.detached {
+                    while !resumedBox.current {
+                        if let status = proc.kernelReportedExitStatus {
+                            resumedBox.claimOnce { continuation.resume(returning: status) }
+                            return
+                        }
+                        try? await Task.sleep(nanoseconds: 20_000_000)
+                    }
+                }
+                #endif
             }
         } catch {
             timeoutTask.cancel()
@@ -309,7 +412,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         }
         timeoutTask.cancel()
 
-        let exitCode = proc.terminationStatus
+        let exitCode = kernelStatus ?? proc.terminationStatus
         // W1.4: bound the post-exit drain. The child has exited; give the
         // pipes a short window to flush buffered output, then force-finish
         // with whatever arrived. Without this, `await` here was UNBOUNDED
@@ -317,8 +420,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         // hung the caller forever — the live-sampled `shi mop` gh-leg hang.
         let drainGraceTask = Task.detached {
             try? await Task.sleep(nanoseconds: UInt64(Self.drainGracePeriod * 1_000_000_000))
-            stdoutDrain.forceFinish()
-            stderrDrain.forceFinish()
+            await stdoutDrain.forceFinish()
+            await stderrDrain.forceFinish()
         }
         let stdout = await stdoutDrain.value()
         let stderr = await stderrDrain.value()
@@ -326,7 +429,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         let duration = Date().timeIntervalSince(start)
 
         // Detect timeout: flag was set by the watchdog before process exited.
-        if timeoutFlag.fired {
+        if timeoutFlag.current {
             throw ShellError.timeout(args: args, limit: timeout)
         }
 
@@ -338,78 +441,106 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
 /// Handler-based pipe accumulator with a force-finish escape hatch.
 ///
-/// `readabilityHandler` delivers chunks on a dispatch source — no thread is
-/// ever parked in `read(2)`, so the drain can always be terminated even when
-/// pipe EOF never arrives (a daemonized grandchild holding the write-end).
+/// The ``PipePump`` delivers chunks without ever parking a thread in a blocking
+/// `read(2)`, so the drain can always be terminated even when pipe EOF never
+/// arrives (a daemonized grandchild holding the write-end).
 /// EOF (empty `availableData`) finishes naturally; `forceFinish()` finishes
 /// with whatever accumulated.
-private final class PipeDrain: @unchecked Sendable {
-    private let lock = NSLock()
-    private let handle: FileHandle
-    private var buffer = Data()
-    private var finished = false
-    private var continuation: CheckedContinuation<Data, Never>?
-    /// Live sink, called on the dispatch source as each chunk lands.
-    ///
-    /// The drain ALREADY received chunks incrementally — it simply had no way
-    /// to hand them on, so every caller that needed live output (a 30s
-    /// `go test` re-emitting `-json`, a long build) had to bypass this
-    /// executor with a raw `Process`. That bypass is the whole reason
-    /// `runStreaming` exists.
-    private let onChunk: (@Sendable (Data) -> Void)?
+///
+/// ## Why this is an actor (review thread r4738033569)
+///
+/// It used to be `private final class PipeDrain: @unchecked Sendable` with an
+/// `NSLock` guarding `buffer`, `finished`, `pump` **and a stored
+/// `CheckedContinuation<Data, Never>`**. That last one is the sharp edge the
+/// operator's rule is pointed at, and it is not a style question:
+///
+///   * resume it twice and the process **traps** at runtime;
+///   * resume it zero times and the caller **hangs forever**;
+///   * only lock discipline stood between those two, and a convention is
+///     exactly what the next edit breaks silently.
+///
+/// It had a live instance of the second failure already: `value()` stored the
+/// continuation in a single `var`, so a second caller would overwrite the
+/// first — dropping a continuation that could then never be resumed.
+///
+/// The continuation is gone. Ingress is an `AsyncStream` the pump yields into
+/// (synchronous, `Sendable`, and **FIFO from a single producer** — `PipePump`
+/// is one reader thread, or one `readabilityHandler` per handle), and the
+/// result is a `Task` that `value()` awaits. Awaiting a task's value is
+/// idempotent by construction: N callers get the same bytes and there is no
+/// resume to double. `AsyncStream.Continuation.finish()` is likewise
+/// idempotent, so `forceFinish()` is safe to call repeatedly and safe to race
+/// with EOF.
+///
+/// The pump itself never escapes the actor — it is an isolated `let`, so there
+/// is no non-`Sendable` capture to launder and no reason for an `@unchecked`
+/// conformance anywhere in this type.
+///
+/// `internal`, not `private`, for one reason: the property that matters here —
+/// that a double finish and a concurrent double `value()` cannot trap or hang —
+/// is only assertable from a test. See `PipeDrainCancellationTests`.
+actor PipeDrain {
+    /// FIFO ingress. The pump yields here; nothing else does.
+    private let ingress: AsyncStream<Data>.Continuation
+    /// The pump, owned by this actor and never handed out.
+    private let pump: PipePump
+    /// The single consumer, created on first `value()`.
+    private var accumulation: Task<Data, Never>?
+    /// The stream, moved into the consumer exactly once.
+    private var stream: AsyncStream<Data>?
 
     init(handle: FileHandle, onChunk: (@Sendable (Data) -> Void)? = nil) {
-        self.handle = handle
-        self.onChunk = onChunk
-        handle.readabilityHandler = { [weak self] h in
-            guard let self else { return }
-            let chunk = h.availableData
-            if chunk.isEmpty {
-                self.finish() // EOF — all write-ends closed.
-            } else {
-                self.lock.lock()
-                self.buffer.append(chunk)
-                self.lock.unlock()
-                // Outside the lock: a slow consumer must not stall the drain,
-                // which is what re-introduces the pipe-deadlock class (H6).
-                self.onChunk?(chunk)
-            }
-        }
+        let (stream, ingress) = AsyncStream<Data>.makeStream(of: Data.self, bufferingPolicy: .unbounded)
+        self.stream = stream
+        self.ingress = ingress
+        // Both closures capture ONLY `Sendable` values — the continuation and
+        // the caller's `@Sendable` sink. Capturing `self` here would make the
+        // pump's synchronous callback reach an actor, which is the `Task { }`
+        // per chunk that reorders output; see `LockedBox`'s header.
+        self.pump = PipePump(
+            handle: handle,
+            onChunk: { chunk in
+                ingress.yield(chunk)
+                // Outside the accumulation: a slow consumer must not stall the
+                // drain, which is what re-introduces the pipe-deadlock class (H6).
+                onChunk?(chunk)
+            },
+            onEnd: { ingress.finish() }  // EOF — all write-ends closed.
+        )
+        pump.start()
     }
 
     /// Finish with the accumulated data regardless of EOF (post-exit grace).
+    ///
+    /// Idempotent, and safe to race with EOF: `finish()` on an
+    /// `AsyncStream.Continuation` that has already finished is a no-op.
     func forceFinish() {
-        finish()
+        ingress.finish()
     }
 
-    private func finish() {
-        lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
-        finished = true
-        let cont = continuation
-        continuation = nil
-        let data = buffer
-        lock.unlock()
-        handle.readabilityHandler = nil
-        cont?.resume(returning: data)
-    }
-
-    /// Await the drained data. Resolves on EOF or forceFinish, whichever first.
+    /// Await the drained data. Resolves on EOF or `forceFinish()`, whichever
+    /// comes first. Safe to call from several tasks: they await one `Task` and
+    /// receive the same bytes.
     func value() async -> Data {
-        await withCheckedContinuation { (c: CheckedContinuation<Data, Never>) in
-            lock.lock()
-            if finished {
-                let data = buffer
-                lock.unlock()
-                c.resume(returning: data)
-                return
-            }
-            continuation = c
-            lock.unlock()
+        if let accumulation {
+            return await accumulation.value
         }
+        // `self` is an actor, so this captures a `Sendable` value only.
+        let task = Task { await self.accumulate() }
+        accumulation = task
+        return await task.value
+    }
+
+    /// The one consumer of the stream. Isolated, so there is exactly one.
+    private func accumulate() async -> Data {
+        guard let stream else { return Data() }
+        self.stream = nil
+        var buffer = Data()
+        for await chunk in stream {
+            buffer.append(chunk)
+        }
+        pump.stop(waiting: false)
+        return buffer
     }
 }
 

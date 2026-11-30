@@ -1,0 +1,43 @@
+# .woodpecker/linux-build.yml — prove ShellKit builds AND passes its tests on Linux.
+#
+# ShellKit is a Foundation-only leaf package that spawns and supervises child
+# processes (signals, pipes, exit detection). Those are exactly the places where
+# Darwin and Linux differ, so compiling is not enough: the whole suite runs here.
+# Runs on the vendor-neutral official swift Linux image.
+
+when:
+  event: [pull_request, push, manual]  # manual = the "run pipeline" button
+  branch: [main, develop, "epic/*", "feat/*", "fix/*", "agent/*", "story/*"]
+
+# A Linux gate must run on a Linux Docker agent. Without a platform label, any
+# connected agent is eligible, whatever its OS or backend.
+labels:
+  platform: linux/amd64
+
+variables:
+  - &swift_image "swift:6.3-jammy"  # Docker Hub official Linux stable; ShellKit is swift-tools 6.0, within range
+
+steps:
+  linux-build:
+    image: *swift_image
+    commands:
+      - swift --version
+      - swift build
+
+  # `swift test` proves the suite PASSES on Linux. It does not prove the suite
+  # RAN: the four scopes in .kagami/scopes.override.toml declare expected_test_min
+  # floors of 12/8/7/8, and a bare `swift test` is green whether 35 tests ran or
+  # 3 did — so a test that silently left discovery could not red this pipeline.
+  # `scripts/kagami-floors.sh` reads those floors from the registry and enforces
+  # them per scope, which is the half that was missing.
+  #
+  # Still direct SwiftPM rather than kagami, and this is measured: kagami's
+  # Package.swift declares `platforms: [.macOS(.v14)]` with no Linux entry, so
+  # the runner cannot build in this container. kagami stays the macOS entry
+  # point; this script applies kagami's OWN floors from the same file, so there
+  # is no second copy of the numbers to drift.
+  linux-test:
+    image: *swift_image
+    commands:
+      - swift test
+      - ./scripts/kagami-floors.sh
