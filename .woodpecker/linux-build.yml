@@ -24,9 +24,20 @@ steps:
       - swift --version
       - swift build
 
-  # Direct SwiftPM on purpose: the Linux gate cannot use the macOS-only test
-  # runner the package uses locally. Replace this once that runner builds on Linux.
+  # `swift test` proves the suite PASSES on Linux. It does not prove the suite
+  # RAN: the four scopes in .kagami/scopes.override.toml declare expected_test_min
+  # floors of 12/8/7/8, and a bare `swift test` is green whether 35 tests ran or
+  # 3 did — so a test that silently left discovery could not red this pipeline.
+  # `scripts/kagami-floors.sh` reads those floors from the registry and enforces
+  # them per scope, which is the half that was missing.
+  #
+  # Still direct SwiftPM rather than kagami, and this is measured: kagami's
+  # Package.swift declares `platforms: [.macOS(.v14)]` with no Linux entry, so
+  # the runner cannot build in this container. kagami stays the macOS entry
+  # point; this script applies kagami's OWN floors from the same file, so there
+  # is no second copy of the numbers to drift.
   linux-test:
     image: *swift_image
     commands:
       - swift test
+      - ./scripts/kagami-floors.sh
