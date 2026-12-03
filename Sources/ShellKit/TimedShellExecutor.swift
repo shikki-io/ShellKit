@@ -343,11 +343,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
         let proc = makeChildProcess(spec)
 
-        // Release the child when this frame ends, whichever way it ends. After
-        // this the request can no longer signal: the pid is reaped, and a pid
-        // the kernel has reclaimed may already belong to somebody else.
-        defer { stop.detach() }
-
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         // W1.2 fix: set FD_CLOEXEC on pipe write-ends (and read-ends defensively)
@@ -383,40 +378,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             proc.standardInput = FileHandle.nullDevice
         }
 
-        // W1.3 fix: set terminationHandler BEFORE proc.run() so that child-exit
-        // can never be missed regardless of timing (NSTask registers the kqueue
-        // EVFILT_PROC/NOTE_EXIT subscription internally when the handler is set,
-        // before posix_spawn is called). The old `Task.detached { waitUntilExit() }`
-        // pattern subscribed to kqueue AFTER posix_spawn returned — fast children
-        // (e.g. `git rev-parse`, `/usr/bin/true`) could exit in that window and
-        // the notification was never delivered → infinite block.
-        //
-        // Guard against double-resume: terminationHandler can fire in a narrow
-        // window even if proc.run() throws synchronously on some error paths.
-        // flag (review threads r4738026059 / r4738033569). The CAS still runs
-        // under one acquisition — `withLock` is what makes "resume exactly
-        // once" atomic with the flag recording it — and the justification now
-        let resumedBox = LockedState(false)
-
-        // Timeout watchdog: fires concurrently with the wait continuation.
-        // SIGTERM → 1s grace → SIGKILL. Cannot be ignored or caught.
-        // We use a nonisolated flag to communicate whether the timeout fired
-        // before the process exited naturally.
-        // This was `final class TimeoutFlag: @unchecked Sendable { var fired = false }`
-        // — a mutable `var` crossing tasks with NO LOCK AT ALL, written by the
-        // watchdog and read by the caller. `@unchecked` silenced the compiler
-        // about a genuine data race that happened to work because of the
-        // happens-before the `await` provided. Nobody flagged this one; it is
-        // the more dangerous of the two, because the pattern the operator's
-        // rule names (`@unchecked` + a lock) at least HAD the discipline.
-        //
-        // 0.11.0: it carries the LIMIT that fired rather than a `Bool`. With
-        // `ShellDeadline.unbounded` there is no limit to report, so a Bool flag
-        // would have forced the throw site to invent one — the same fabrication
-        // `ShellDeadline` exists to remove, one layer down. `nil` means the
-        // watchdog never fired, which on an unbounded run is the only outcome.
-        let firedLimit = LockedState<TimeInterval?>(nil)
-
         // H6 fix: drain pipes IN PARALLEL with the wait.
         // Reading pipes only after waitUntilExit() deadlocks when child
         // produces >64KB (the pipe kernel buffer size on macOS). Handlers are
@@ -432,86 +393,20 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         let stdoutDrain = PipeDrain(handle: stdoutPipe.fileHandleForReading, onChunk: onStdout)
         let stderrDrain = PipeDrain(handle: stderrPipe.fileHandleForReading, onChunk: onStderr)
 
-        // Wire handler and run — the continuation resumes when the process exits.
-        // proc.run() is called INSIDE the continuation so the handler is wired
-        // first. The timeout task is launched before awaiting the continuation
-        // so it fires concurrently if the process takes too long.
-        // posix_spawn itself can block under extreme load (H1 fix: the entire
-        // block is covered by the timeout task launched just below).
-        //
-        // `nil` when the deadline is `.unbounded`: there is no watchdog at all,
-        // rather than a watchdog with a very large number in it. That is the
-        // difference between "no deadline" and "a deadline nobody chose", and
-        // it is the whole point of the type.
-        let timeoutTask: Task<Void, Error>? = deadline.seconds.map { limit in
-            Task {
-                try await Task.sleep(nanoseconds: UInt64(max(0, limit) * 1_000_000_000))
-                // Timeout fired: record the limit then kill.
-                // SIGKILL causes NSTask to invoke terminationHandler, which resumes
-                // the continuation — no explicit continuation.resume() needed here.
-                // RESOLUTION, #21 x #25 (2026-11-30): `.set(true)` is #25's box API
-                // (`.fired` is no longer a member, so #21's spelling would not
-                // compile), and the ladder stays #21's SHARED async one.
-                firedLimit.withLock { $0 = limit }
-                // The async ladder (operator decision D4): graceful request, grace
-                // period, escalate — and it reports which happened. `Thread.sleep`
-                // here would park a cooperative thread, so this is the `await`
-                // variant, not the synchronous one wrapped in a Task. #25's side
-                // hand-rolled SIGTERM + Task.sleep + forceKill inline, which is what
-                // D4 deleted from all three call sites.
-                //
-                // The outcome is not surfaced to `run`'s caller yet: a timeout is
-                // already reported as `ShellError.timeout`, and widening that error
-                // to carry the stop outcome is a public API change that belongs with
-                // the consumer that needs it, not with this fix.
-                _ = await stopProcessAsync(proc, grace: Self.sigtermGracePeriod)
-            }
-        }
-
-        // The continuation yields the exit status when the kernel reported it
-        // before Foundation did (Linux, descendant holding Foundation's exit
-        // descriptor — see Process.kernelReportedExitStatus), nil when
-        // Foundation's own terminationHandler fired (always, on Darwin).
-        let kernelStatus: Int32?
-        do {
-            kernelStatus = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Int32?, Error>) in
-                proc.terminationHandler = { _ in
-                    resumedBox.claimOnce { continuation.resume(returning: nil) }
-                }
-                do {
-                    try proc.run()
-                } catch {
-                    resumedBox.claimOnce {
-                        continuation.resume(throwing: ShellError.launchFailed(
-                            args: args, underlying: error.localizedDescription
-                        ))
-                    }
-                    return
-                }
-                // The request governs the child BEFORE the caller's callback can
-                // run, so a `stop()` that arrived during the launch is already
-                // delivered by the time anybody is told a pid.
-                stop.attach(proc)
-                onSpawn?(proc.processIdentifier)
-                #if canImport(Glibc) || canImport(Musl)
-                Task.detached {
-                    while !resumedBox.withLock({ $0 }) {
-                        if let status = proc.kernelReportedExitStatus {
-                            resumedBox.claimOnce { continuation.resume(returning: status) }
-                            return
-                        }
-                        try? await Task.sleep(nanoseconds: 20_000_000)
-                    }
-                }
-                #endif
-            }
-        } catch {
-            timeoutTask?.cancel()
-            throw error
-        }
-        timeoutTask?.cancel()
-
-        let exitCode = kernelStatus ?? proc.terminationStatus
+        // The launch, the deadline watchdog, the stop request, the W1.3 kqueue
+        // fix and the Linux kernel-status race all live in `launchAndAwaitExit`
+        // — shared with `TerminalProcess`, which needs every one of them and
+        // none of the pipes above. The drains are installed FIRST so the child
+        // cannot fill a pipe before anybody is reading it.
+        let exit = try await launchAndAwaitExit(
+            proc,
+            args: args,
+            deadline: deadline,
+            stop: stop,
+            grace: Self.sigtermGracePeriod,
+            onSpawn: onSpawn
+        )
+        let exitCode = exit.exitCode
         // W1.4: bound the post-exit drain. The child has exited; give the
         // pipes a short window to flush buffered output, then force-finish
         // with whatever arrived. Without this, `await` here was UNBOUNDED
@@ -527,8 +422,11 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         drainGraceTask.cancel()
         let duration = Date().timeIntervalSince(start)
 
-        // Detect timeout: the watchdog recorded its limit before the process exited.
-        if let limit = firedLimit.withLock({ $0 }) {
+        // Detect timeout: the watchdog recorded its limit before the process
+        // exited. Checked AFTER the drain, so the output a timed-out child had
+        // already produced is collected rather than abandoned mid-flush — the
+        // one reason this is not inside `launchAndAwaitExit`.
+        if let limit = exit.firedLimit {
             throw ShellError.timeout(args: args, limit: limit)
         }
 
