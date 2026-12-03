@@ -298,6 +298,17 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 handle.closeFile()
                 handle.writeabilityHandler = nil
             }
+        } else {
+            // `stdin: nil` means "this child gets no input" — NOT "inherit the
+            // parent's stdin". Inheriting hands the child whatever fd 0 the
+            // caller holds: a terminal, a pipe that never closes, a launchd
+            // socket. A child that reads stdin until EOF (`claude -p` does,
+            // before it answers) then waits until the deadline kills it.
+            // Measured 2026-12-03: `claude -p` < /dev/null answers in 5 s; with
+            // an open stdin the same call waits until the pipe closes — it
+            // killed every `shi pickup` verdict at its 45 s budget.
+            // DetachedProcess already wires nullDevice; this makes the two agree.
+            proc.standardInput = FileHandle.nullDevice
         }
 
         // W1.3 fix: set terminationHandler BEFORE proc.run() so that child-exit
