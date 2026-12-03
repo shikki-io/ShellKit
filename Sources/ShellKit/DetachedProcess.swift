@@ -181,7 +181,7 @@ public final class DetachedProcess: Sendable {
     ///   compiling, but a caller that cares whether the child ran its cleanup
     ///   can now ask instead of assuming (operator decision D4, 2026-11-15).
     @discardableResult
-    public func terminate() -> ProcessStopOutcome {
+    public func terminate(grace: TimeInterval = DetachedProcess.terminationGrace) -> ProcessStopOutcome {
         // RESOLUTION, #21 x #25 (2026-11-30). Both sides rewrote this method and
         // each fixed something the other did not:
         //
@@ -200,6 +200,6 @@ public final class DetachedProcess: Sendable {
         // `.alreadyExited`, which is the truth about the child rather than about
         // this method.
         guard reapedBox.claimOnce({}), !process.hasExited else { return .alreadyExited }
-        return stopProcess(process, grace: Self.terminationGrace)
+        return stopProcess(process, grace: grace)
     }
 }

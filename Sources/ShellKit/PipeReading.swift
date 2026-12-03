@@ -226,7 +226,8 @@ final class PipePump: Sendable {
         handle.readabilityHandler = { h in
             let chunk = h.availableData
             if chunk.isEmpty {
-                onEnd() // EOF — all write-ends closed.
+                h.readabilityHandler = nil
+                onEnd()
             } else {
                 onChunk(chunk)
             }
