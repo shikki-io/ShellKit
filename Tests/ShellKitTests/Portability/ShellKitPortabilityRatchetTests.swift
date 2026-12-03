@@ -152,16 +152,28 @@ struct ShellKitPortabilityRatchetTests {
         #expect(offenders.isEmpty, "libc-qualified calls: \(offenders). Use the Platform/ shim.")
     }
 
+    /// `os` is the ONE exception, and only inside Platform/ (spec 610d808a W4):
+    /// `Platform/PlatformLock.swift` takes `OSAllocatedUnfairLock` from it,
+    /// which Foundation does not re-export and which is the only checked-
+    /// `Sendable` lock at the macOS 14 floor. Platform/ is already the one
+    /// subtree where an Apple-capability condition may appear (rule 1), and
+    /// rule 4 makes every shim there name Glibc and Musl, so the import cannot
+    /// sit in an arm whose other side is empty. Every other framework below
+    /// stays banned EVERYWHERE, Platform/ included.
+    private static let platformOnlyFrameworks: Set<String> = ["os"]
+
     @Test("no Apple-only framework import anywhere — ShellKit is Foundation plus libc")
     func noAppleFrameworkImports() throws {
         let forbidden = ["os", "SwiftUI", "Combine", "Network", "UIKit", "AppKit", "CryptoKit", "Security", "Metal"]
         var offenders: [String] = []
         for (label, root) in Self.scanRoots() {
             for file in try Self.swiftFiles(under: root) {
+                let inPlatform = label == "Sources" && Self.isInPlatformSubtree(file, root: root)
                 for (index, raw) in try Self.lines(of: file).enumerated() {
                     let line = raw.trimmingCharacters(in: .whitespaces)
                     guard line.hasPrefix("import ") else { continue }
                     let module = line.dropFirst("import ".count).trimmingCharacters(in: .whitespaces)
+                    if inPlatform, Self.platformOnlyFrameworks.contains(module) { continue }
                     if forbidden.contains(module) {
                         offenders.append("\(label)/\(Self.relative(file, root: root)):\(index + 1) import \(module)")
                     }

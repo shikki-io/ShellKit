@@ -29,8 +29,21 @@
 //  inside the SDK. The escape hatch does not vanish — it moves into one frozen,
 //  Apple-audited struct, and ShellKit's own hand-rolled ones become checked.
 //
+//  WHY THE GATE NAMES EVERY LIBC rather than reading `canImport(os)` / `#else`
+//  as CoreKit's does: `ShellKitPortabilityRatchetTests` rule 4 requires every
+//  Platform/ shim to name Darwin, Glibc AND Musl, so that no arm is silently
+//  empty on the Linux the fleet ships. A platform outside that list gets a
+//  compile error naming this file, not a guess.
+//
+//  WHY `import os` IS ALLOWED HERE AND NOWHERE ELSE: measured 2026-12-03,
+//  `OSAllocatedUnfairLock` is NOT re-exported by Foundation (replacing the
+//  import with `import Foundation` fails with "cannot find type
+//  'OSAllocatedUnfairLock' in scope"), and it is the only primitive that gives a
+//  checked `Sendable` lock at the macOS 14 floor. The portability ratchet's
+//  Apple-framework rule exempts `os` inside Platform/ only.
+//
 
-#if canImport(os)
+#if canImport(Darwin)
     import os
 
     /// The platform's lock-guarded storage: Apple's `OSAllocatedUnfairLock`.
@@ -41,7 +54,7 @@
     func makePlatformLock<State: Sendable>(_ initialState: State) -> PlatformLock<State> {
         OSAllocatedUnfairLock(initialState: initialState)
     }
-#else
+#elseif canImport(Glibc) || canImport(Musl) || os(Windows)
     import Synchronization
 
     /// The platform's lock-guarded storage: Swift 6's `Mutex`.
@@ -50,4 +63,6 @@
     func makePlatformLock<State: Sendable>(_ initialState: State) -> PlatformLock<State> {
         Mutex(initialState)
     }
+#else
+    #error("ShellKit has no lock primitive for this platform: add an arm to Platform/PlatformLock.swift")
 #endif
