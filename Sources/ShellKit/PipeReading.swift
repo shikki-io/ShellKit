@@ -161,12 +161,36 @@ struct WindowsPipeReader: @unchecked Sendable {
 ///
 /// The pump retains `handle`, so the descriptor stays open until the thread has
 /// exited, however early the owner lets go of the `Pipe`.
-final class PipePump {
+///
+/// `Sendable` and checked (spec 610d808a W4). Every stored property is a
+/// `let` of a `Sendable` type — the handle, two `@Sendable` closures and, off
+/// Apple, the reader loop, a stop flag, the reader thread's IDENTITY and the
+/// exit semaphore.
+///
+/// What it deliberately does NOT store is the `Thread`: corelibs-foundation
+/// declares `Thread` non-`Sendable`, and the musl cross build rejected exactly
+/// that property when the conformance was first made checked. The two things
+/// the stored thread was for are now expressed without it:
+///
+///   * stopping — `Thread.cancel()` only ever set a flag the loop polled, so
+///     the loop polls ``LockedBox`` `stopRequested` instead; same semantics,
+///     one 20 ms slice of latency, as before;
+///   * "never wait for itself" — `stop(waiting:)` compared `Thread.current`
+///     against the stored thread. It now compares `ObjectIdentifier`s, which
+///     are `Sendable`. If the pump thread has already exited and its address
+///     were reused, the worst case is skipping a wait on a semaphore that is
+///     already signalled — which would have returned at once anyway.
+///
+/// The thread is created and started in ``start()`` from the stored loop,
+/// rather than created in `init` and started later.
+final class PipePump: Sendable {
     private let handle: FileHandle
     private let onChunk: @Sendable (Data) -> Void
     private let onEnd: @Sendable () -> Void
     #if canImport(Glibc) || canImport(Musl) || os(Windows)
-    private let thread: Thread
+    private let loop: @Sendable () -> Void
+    private let stopRequested = LockedBox(false)
+    private let readerThread = LockedBox<ObjectIdentifier?>(nil)
     private let exited = DispatchSemaphore(value: 0)
     #endif
 
@@ -180,8 +204,9 @@ final class PipePump {
         self.onEnd = onEnd
         #if canImport(Glibc) || canImport(Musl)
         let exited = self.exited
-        self.thread = Thread {
-            while !Thread.current.isCancelled {
+        let stopRequested = self.stopRequested
+        self.loop = {
+            while !stopRequested.current {
                 let (chunk, endOfFile) = handle.readAvailable(waitingMilliseconds: 20)
                 if !chunk.isEmpty { onChunk(chunk) }
                 if endOfFile {
@@ -194,14 +219,15 @@ final class PipePump {
         #elseif os(Windows)
         // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
         let exited = self.exited
+        let stopRequested = self.stopRequested
         let reader = WindowsPipeReader(handle)
-        self.thread = Thread {
+        self.loop = {
             guard let reader else {
                 onEnd()  // no readable handle: treat as an empty stream, never hang
                 exited.signal()
                 return
             }
-            while !Thread.current.isCancelled {
+            while !stopRequested.current {
                 let (chunk, endOfFile) = reader.readAvailable()
                 if !chunk.isEmpty { onChunk(chunk) }
                 if endOfFile {
@@ -219,6 +245,10 @@ final class PipePump {
 
     func start() {
         #if canImport(Glibc) || canImport(Musl) || os(Windows)
+        let thread = Thread(block: loop)
+        // Recorded BEFORE the thread runs, so a `stop` issued from inside the
+        // very first `onChunk` already recognises its own thread.
+        readerThread.set(ObjectIdentifier(thread))
         thread.start()
         #else
         let onChunk = self.onChunk
@@ -239,8 +269,11 @@ final class PipePump {
     /// Safe to call from `onEnd`/`onChunk` themselves; it never waits for itself.
     func stop(waiting: Bool) {
         #if canImport(Glibc) || canImport(Musl) || os(Windows)
-        thread.cancel()
-        if waiting, Thread.current !== thread {
+        stopRequested.set(true)
+        // A pump that was never started has no thread and nothing to wait for:
+        // `exited` would only ever time out.
+        guard let reader = readerThread.current else { return }
+        if waiting, ObjectIdentifier(Thread.current) != reader {
             _ = exited.wait(timeout: .now() + 2)
         }
         #else

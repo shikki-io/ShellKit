@@ -84,3 +84,18 @@ test_file_patterns = ["**/ShellKitTests/Portability/ShellKitPortabilityRatchetTe
 test_target_name = "ShellKitTests"
 timeout_seconds = 300
 type_patterns = ["ShellKitPortabilityRatchetTests", "LinuxHangRegressionTests", "ProcessStopOutcomeTests"]
+
+# Spec 610d808a W4 — `@unchecked Sendable` is shrink-only. The ratchet that
+# keeps ShellKit's count at its measured baseline, names every survivor with
+# its reason, forbids a second lock box, and pins `LockedBox` as checked
+# `Sendable`. Registered so it runs on every delivered head.
+[[scopes]]
+name = "ShellKitSendable"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["UncheckedSendableRatchetTests"]
+test_file_patterns = ["**/ShellKitTests/Sendable/UncheckedSendableRatchetTests.swift"]
+expected_test_min = 5
+timeout_seconds = 300
+description = "ShellKit — @unchecked Sendable ratchet (spec 610d808a): count <= baseline, named allowances, no second lock box, LockedBox checked-Sendable. Run: kagami test --scope ShellKitSendable --strict"

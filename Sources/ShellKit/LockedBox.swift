@@ -44,70 +44,61 @@ import Foundation
 // That is the escape the operator named: *"or Mutex from Synchronization where
 // the pump's non-async callback genuinely blocks an actor"*. Which brings us to:
 //
-// ## Why `NSLock` and not `Mutex`
+// ## What the lock is made of (spec 610d808a W4, 2026-12-03)
 //
-// `Synchronization.Mutex` requires macOS 15. `Package.swift` declares
-// `platforms: [.macOS(.v14)]`, and ShellKit also builds for Linux and Windows.
-// Raising a platform floor to get a nicer lock is not a trade this package can
-// make silently, so the portable primitive stays and the contract is written
-// down. If the floor moves to macOS 15, this type is the single edit that
-// follows: swap `NSLock` for `Mutex<Value>` and delete the conformance.
+// The first version of this box was an `NSLock` plus `@unchecked Sendable`,
+// because `Synchronization.Mutex` needs macOS 15 and this package declares 14.
+// That reasoning missed a primitive: `os.OSAllocatedUnfairLock` is macOS 13+,
+// BELOW the floor, and is `Sendable` in the SDK. Spec 610d808a measured it from
+// the SDK interface files and made the pair — the unfair lock on Apple, `Mutex`
+// everywhere else — the fleet's one lock, as CoreKit's `LockedState`.
 //
-// `OSAllocatedUnfairLock` was considered and rejected for the same reason in
-// reverse: it is macOS 13+, but Apple-only, and this package compiles on three
-// platforms.
+// ShellKit cannot import that type: its library target does not depend on
+// CoreKit, and BR-LS-04 forbids adding the dependency for a lock box. So this
+// box is rebuilt on the SAME two primitives, through `Platform/PlatformLock.swift`
+// (the one subtree where a platform condition may appear), and the result is
+// the point of the change:
 //
-// ## Why `@unchecked` is sound HERE
+//   * `LockedBox` is `Sendable` with NO `@unchecked`. The compiler checks the
+//     claim instead of this comment arguing for it — the soundness argument
+//     that used to live here ("`value` is private, every method takes the
+//     lock…") is now a property of the construction, not of the discipline.
+//   * `Value` must be `Sendable`, and every closure that runs under the lock
+//     is `@Sendable`. Both were unchecked before; both are checked now.
 //
-// Not "it is safe" — *why* it is safe:
-//   * `value` is `private` and reachable through no other path than the three
-//     methods below;
-//   * every one of those takes `lock` for the whole access, so there is no
-//     read-modify-write that another thread can interleave with;
-//   * `lock` is a `let`, so the lock a caller takes is always the same lock;
-//   * `Value` is the caller's to make `Sendable`; the box adds no sharing of
-//     its own.
-//
-// That is the complete argument. A future edit that adds a fourth method
-// touching `value` outside `lock` breaks it, which is why there are only three.
+// No floor moved (BR-LS-03). Linux (glibc and musl) and Windows take `Mutex`.
 
 /// One mutable value behind one lock, for state that a synchronous callback
 /// must touch and therefore cannot hand to an actor.
-final class LockedBox<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value
+final class LockedBox<Value: Sendable>: Sendable {
+    private let lock: PlatformLock<Value>
 
     init(_ value: Value) {
-        self.value = value
+        lock = makePlatformLock(value)
     }
 
     /// The current value. A snapshot — by the time the caller reads it another
     /// thread may have moved on, which is why a decision that depends on the
     /// value uses ``withLock(_:)`` instead.
     var current: Value {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
+        lock.withLock { $0 }
     }
 
     func set(_ newValue: Value) {
-        lock.lock()
-        defer { lock.unlock() }
-        value = newValue
+        lock.withLock { $0 = newValue }
     }
 
     /// Read-modify-write under one acquisition — the shape a compare-and-set
     /// needs, and the reason `current` + `set` is not enough.
     ///
     /// `body` runs with the lock HELD, so it must not block or re-enter the
-    /// box. Resuming a continuation inside it is fine and deliberate: a resume
-    /// does not block, and doing it under the lock is what makes
-    /// "resume exactly once" atomic with the flag that records it.
+    /// box — on Apple platforms this is an unfair spinlock. Resuming a
+    /// continuation inside it is fine and deliberate: a resume does not block,
+    /// and doing it under the lock is what makes "resume exactly once" atomic
+    /// with the flag that records it.
     @discardableResult
-    func withLock<Result>(_ body: (inout Value) -> Result) -> Result {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(&value)
+    func withLock<Result: Sendable>(_ body: @Sendable (inout Value) -> Result) -> Result {
+        lock.withLock { body(&$0) }
     }
 }
 
@@ -124,7 +115,7 @@ extension LockedBox where Value == Bool {
     /// two must do nothing. Keeping `body` inside the acquisition is what makes
     /// the resume atomic with the flag that records it.
     @discardableResult
-    func claimOnce(_ body: () -> Void) -> Bool {
+    func claimOnce(_ body: @Sendable () -> Void) -> Bool {
         withLock { claimed in
             guard !claimed else { return false }
             claimed = true

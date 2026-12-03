@@ -19,7 +19,7 @@ struct RunStreamingTests {
     /// after exit, this is not streaming.
     @Test("stdout chunks arrive before the process exits")
     func chunksArriveDuringTheRun() async throws {
-        let firstChunkAt = Mutex<Date?>(nil)
+        let firstChunkAt = LockedBox<Date?>(nil)
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -41,7 +41,7 @@ struct RunStreamingTests {
     /// BOTH (live re-emit AND counts parsed from the whole output).
     @Test("the full output is still returned alongside the live chunks")
     func bufferIsStillReturned() async throws {
-        let streamed = Mutex(Data())
+        let streamed = LockedBox(Data())
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -58,7 +58,7 @@ struct RunStreamingTests {
 
     @Test("stderr streams independently of stdout")
     func stderrStreamsToo() async throws {
-        let err = Mutex(Data())
+        let err = LockedBox(Data())
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -91,17 +91,12 @@ struct RunStreamingTests {
     }
 }
 
-/// Minimal lock box — the sinks fire on a dispatch source thread.
-private final class Mutex<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value
-    init(_ value: Value) { self.value = value }
-    func withLock<R>(_ body: (inout Value) -> R) -> R {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(&value)
-    }
-}
+// The sinks below fire synchronously on the pump's reader thread — the public
+// `onStdout`/`onStderr` contract is a non-async `@Sendable (Data) -> Void` — so
+// what they record is shared state with a synchronous writer. That is the
+// lock-box case, and it uses the package's ONE box, `LockedBox`, instead of the
+// private lock class this file used to declare under the stdlib primitive's
+// own name, `Mutex` (spec 610d808a W4, ratchet rule 2).
 
 /// A conformer that implements ONLY `run` — the shape every existing test
 /// double in the fleet has (`ParityStubExecutor`, `StubShellExecutor`,
@@ -138,7 +133,7 @@ struct LegacyConformerTests {
     @Test("the default runStreaming delegates to run and never calls the sinks")
     func defaultStreamingDelegates() async throws {
         let exec: any ShellExecutorProtocol = LegacyConformer()
-        let sinkCalled = Mutex(false)
+        let sinkCalled = LockedBox(false)
         let result = try await exec.runStreaming(
             ["true"], cwd: nil, env: nil, timeout: 1, stdin: nil,
             onStdout: { _ in sinkCalled.withLock { $0 = true } }, onStderr: nil)

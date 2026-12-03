@@ -145,7 +145,7 @@ public enum ExecutableResolver {
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
 ///   ``Process/forceKill()``.
-/// ## Why this stays a `final class` with `@unchecked Sendable`
+/// ## Why this stays a `final class`, not an actor
 /// ## (review thread r4738026059)
 ///
 /// The operator asked the same question here as on `PipeDrain`, and the answer
@@ -165,17 +165,14 @@ public enum ExecutableResolver {
 /// guarding: the two `Bool`s. They now live in ``LockedBox``, where the lock
 /// and the reason for it are stated once. This type holds no lock of its own.
 ///
-/// What makes the conformance sound, rather than merely asserted:
-///   * every stored property is a `let` — `process`, the three handles, the
-///     pump, the sink, and the two boxes;
-///   * the only mutable state is inside those boxes, which serialise it;
-///   * `Process` and `FileHandle` are themselves safe for the operations used
-///     here (`terminate`, `waitForExit`, `close`), and `terminate()` is
-///     idempotent through the `tornDown` latch, so two threads racing it
-///     produce one teardown;
-///   * nothing hands out a reference to `process` or the handles, so no caller
-///     can mutate them behind the latch.
-public final class InteractiveProcess: @unchecked Sendable {
+/// The conformance is CHECKED, not asserted (spec 610d808a W4, §Pending 2).
+/// Measured by dropping the attribute and reading the compiler: `Process` and
+/// `FileHandle` were never the obstacle (both are `Sendable` in the SDK); the
+/// only stored property it rejected was ShellKit's own `PipePump`, which is
+/// now checked-`Sendable` too. Every stored property is a `let`, the only
+/// mutable state lives in ``LockedBox``es, and `terminate()` is idempotent
+/// through the `tornDown` latch, so two threads racing it produce one teardown.
+public final class InteractiveProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
     /// How much of the child's stderr is kept (the tail is what matters).
