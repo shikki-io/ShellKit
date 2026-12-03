@@ -2,11 +2,6 @@ import Foundation
 import Testing
 @testable import ShellKit
 
-/// `stdin: nil` must hand the child `/dev/null`, never the parent's fd 0.
-///
-/// Asserting "the call did not hang" is not enough: a test runner whose own
-/// stdin is already `/dev/null` passes that whether or not the executor wires
-/// anything. So the child reports what its stdin IS, and the test pins it.
 @Suite("TimedShellExecutor — a nil stdin is the null device")
 struct TimedShellExecutorStdinTests {
 
