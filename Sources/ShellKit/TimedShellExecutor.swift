@@ -154,6 +154,67 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         onStderr: (@Sendable (Data) -> Void)? = nil,
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
+        try await runStreaming(
+            args, cwd: cwd, env: env, deadline: .after(timeout), stdin: stdin,
+            stop: nil, onStdout: onStdout, onStderr: onStderr, onSpawn: onSpawn
+        )
+    }
+
+    /// Execute a command with an explicit ``ShellDeadline`` — including none —
+    /// and an optional ``ProcessStopRequest`` the caller can press.
+    ///
+    /// **This is the one implementation.** Every other `run` and `runStreaming`
+    /// on this type, and ``runBlocking(_:cwd:env:timeout:stdin:onSpawn:)``,
+    /// arrive here; the `timeout:`-labelled ones simply pass
+    /// `deadline: .after(timeout)`. Both additions of 0.11.0 that touch the
+    /// captured path land in this single body, so there is no second place for
+    /// the drain, the escalation ladder or the cancellation contract to drift.
+    ///
+    /// ## The three ways this run ends
+    ///
+    /// 1. **The child exits.** You get its ``ShellCommandResult``, whatever the
+    ///    exit code.
+    /// 2. **The deadline fires** (`.after` only). SIGTERM, 1 s, SIGKILL, and
+    ///    ``ShellError/timeout(args:limit:)`` carrying the limit that fired.
+    /// 3. **It is stopped** — by `stop.stop()` or by cancelling the task. Either
+    ///    way the child is sent down the same ladder. A `stop()` returns the
+    ///    output that arrived; a cancellation throws `CancellationError`,
+    ///    because a cancelled caller is no longer owed an answer.
+    ///
+    /// The last of those three is new, and it is a **defect fix**. This method's
+    /// cancellation handler used to be empty, with a comment saying the timeout
+    /// task would deal with it — true only at the deadline. Until then a
+    /// cancelled run left its child running with nobody holding the reins;
+    /// `WorkspaceTopologyBuilder:467` is the measured site. With
+    /// `deadline: .unbounded` that leak has no end at all, which is why the two
+    /// ship together. See `RunCancellationTests`.
+    ///
+    /// - Parameters:
+    ///   - deadline: ``ShellDeadline/after(_:)`` for a real limit,
+    ///     ``ShellDeadline/unbounded`` for a run that ends when the work does.
+    ///     `unbounded` removes the deadline and nothing else — the drain, the
+    ///     cap, the `FD_CLOEXEC` fix and the cancellation ladder all stand.
+    ///   - stop: a stop button to hold while the run is in flight. Press it from
+    ///     `onStdout` to end the child the moment you have what you came for.
+    ///   - onStdout: called on a dispatch source thread per chunk. Must be cheap
+    ///     and non-blocking: a slow sink stalls the drain, which is what
+    ///     re-introduces the pipe-deadlock class (H6). Buffer and hand off.
+    ///     ``ProcessStopRequest/stop()`` is safe to call from here — it is
+    ///     non-blocking by contract for exactly this reason.
+    ///   - onStderr: same contract for stderr.
+    ///   - onSpawn: called once with the child's pid, after it launched and
+    ///     before it is awaited.
+    public func runStreaming(
+        _ args: [String],
+        cwd: String? = nil,
+        env: [String: String]? = nil,
+        deadline: ShellDeadline,
+        stdin: Data? = nil,
+        stop: ProcessStopRequest? = nil,
+        onStdout: (@Sendable (Data) -> Void)? = nil,
+        onStderr: (@Sendable (Data) -> Void)? = nil,
+        onSpawn: (@Sendable (Int32) -> Void)? = nil
+    ) async throws -> ShellCommandResult {
         // Acquire permit — suspends here if concurrency cap is reached (H7 fix).
         await semaphore.wait()
         // W1.1 fix: Task.detached avoids actor-mailbox starvation.
@@ -165,21 +226,61 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         let semaphore = self.semaphore // capture by value — no self. in closure
         defer { Task.detached { await semaphore.signal() } }
 
+        // One request governs this child whether or not the caller wanted a
+        // handle: `onCancel` needs something to press, and it cannot reach into
+        // `spawnAndWait`'s frame for the `Process` itself.
+        let request = stop ?? ProcessStopRequest()
+
         return try await withTaskCancellationHandler {
             try await Self.spawnAndWait(
-                args: args,
-                cwd: cwd,
-                env: env,
-                timeout: timeout,
+                ChildSpec(args: args, cwd: cwd, env: env),
+                deadline: deadline,
                 stdin: stdin,
+                stop: request,
                 onStdout: onStdout,
                 onStderr: onStderr,
                 onSpawn: onSpawn
             )
         } onCancel: {
-            // If the outer Task is cancelled, nothing extra to do here —
-            // the timeout Task inside spawnAndWait will SIGKILL the process.
+            // THE FIX. This body was empty, and the comment in it said the
+            // timeout task inside `spawnAndWait` would SIGKILL the child — which
+            // it does, at the deadline, which may be minutes away or (since
+            // 0.11.0) never. `stop()` is non-blocking by contract, which is what
+            // makes it legal here: `onCancel` runs synchronously on whichever
+            // thread cancelled the task, and blocking it for the grace period
+            // would park that thread.
+            request.stopForCancellation()
         }
+    }
+
+    /// Execute a command with an explicit ``ShellDeadline`` — including none —
+    /// and return its full output at exit.
+    ///
+    /// The captured counterpart of
+    /// ``runStreaming(_:cwd:env:deadline:stdin:stop:onStdout:onStderr:onSpawn:)``,
+    /// and the shape the ten "no wrapper fits" sites in shikki#2027 were
+    /// missing: a run that takes as long as it legitimately takes. `swift build`
+    /// on a cold cache, `notarytool --wait`, an MLX inference — each of those had
+    /// to invent a `timeout:` to use this executor at all, and an invented
+    /// number is a SIGKILL waiting for a loaded machine.
+    ///
+    /// ```swift
+    /// let build = try await executor.run(
+    ///     ["swift", "build"], cwd: repo, deadline: .unbounded, stop: stop
+    /// )
+    /// ```
+    public func run(
+        _ args: [String],
+        cwd: String? = nil,
+        env: [String: String]? = nil,
+        deadline: ShellDeadline,
+        stdin: Data? = nil,
+        stop: ProcessStopRequest? = nil
+    ) async throws -> ShellCommandResult {
+        try await runStreaming(
+            args, cwd: cwd, env: env, deadline: deadline, stdin: stdin,
+            stop: stop, onStdout: nil, onStderr: nil, onSpawn: nil
+        )
     }
 
     // MARK: - Core spawn implementation (nonisolated static)
@@ -228,49 +329,24 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         return LaunchPlan(executable: first, arguments: Array(args.dropFirst()))
     }
 
-    /// The child, configured but not launched: the launch plan, the working
-    /// directory and the environment. Extracted from ``spawnAndWait`` so that
-    /// function's branch count stays inside the project's lint budget — the
-    /// Windows arm of ``launchPlan(for:)`` pushed it one over.
-    private static func makeProcess(
-        args: [String],
-        cwd: String?,
-        env: [String: String]?
-    ) -> Process {
-        let proc = Process()
-        let plan = launchPlan(for: args)
-        proc.executableURL = URL(fileURLWithPath: plan.executable)
-        proc.arguments = plan.arguments
-
-        if let cwd {
-            proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        }
-
-        // A non-nil `environment` REPLACES the parent's, so extras are merged
-        // over a copy of it rather than assigned on their own.
-        if let extraEnv = env, !extraEnv.isEmpty {
-            var merged = ProcessInfo.processInfo.environment
-            for (key, value) in extraEnv {
-                merged[key] = value
-            }
-            proc.environment = merged
-        }
-        return proc
-    }
-
     static func spawnAndWait(
-        args: [String],
-        cwd: String?,
-        env: [String: String]?,
-        timeout: TimeInterval,
+        _ spec: ChildSpec,
+        deadline: ShellDeadline,
         stdin: Data?,
+        stop: ProcessStopRequest,
         onStdout: (@Sendable (Data) -> Void)? = nil,
         onStderr: (@Sendable (Data) -> Void)? = nil,
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
         let start = Date()
+        let args = spec.args
 
-        let proc = makeProcess(args: args, cwd: cwd, env: env)
+        let proc = makeChildProcess(spec)
+
+        // Release the child when this frame ends, whichever way it ends. After
+        // this the request can no longer signal: the pid is reaped, and a pid
+        // the kernel has reclaimed may already belong to somebody else.
+        defer { stop.detach() }
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
@@ -333,7 +409,13 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         // happens-before the `await` provided. Nobody flagged this one; it is
         // the more dangerous of the two, because the pattern the operator's
         // rule names (`@unchecked` + a lock) at least HAD the discipline.
-        let timeoutFlag = LockedState(false)
+        //
+        // 0.11.0: it carries the LIMIT that fired rather than a `Bool`. With
+        // `ShellDeadline.unbounded` there is no limit to report, so a Bool flag
+        // would have forced the throw site to invent one — the same fabrication
+        // `ShellDeadline` exists to remove, one layer down. `nil` means the
+        // watchdog never fired, which on an unbounded run is the only outcome.
+        let firedLimit = LockedState<TimeInterval?>(nil)
 
         // H6 fix: drain pipes IN PARALLEL with the wait.
         // Reading pipes only after waitUntilExit() deadlocks when child
@@ -356,27 +438,34 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         // so it fires concurrently if the process takes too long.
         // posix_spawn itself can block under extreme load (H1 fix: the entire
         // block is covered by the timeout task launched just below).
-        let timeoutTask = Task {
-            try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-            // Timeout fired: set flag then kill.
-            // SIGKILL causes NSTask to invoke terminationHandler, which resumes
-            // the continuation — no explicit continuation.resume() needed here.
-            // RESOLUTION, #21 x #25 (2026-11-30): `.set(true)` is #25's box API
-            // (`.fired` is no longer a member, so #21's spelling would not
-            // compile), and the ladder stays #21's SHARED async one.
-            timeoutFlag.withLock { $0 = true }
-            // The async ladder (operator decision D4): graceful request, grace
-            // period, escalate — and it reports which happened. `Thread.sleep`
-            // here would park a cooperative thread, so this is the `await`
-            // variant, not the synchronous one wrapped in a Task. #25's side
-            // hand-rolled SIGTERM + Task.sleep + forceKill inline, which is what
-            // D4 deleted from all three call sites.
-            //
-            // The outcome is not surfaced to `run`'s caller yet: a timeout is
-            // already reported as `ShellError.timeout`, and widening that error
-            // to carry the stop outcome is a public API change that belongs with
-            // the consumer that needs it, not with this fix.
-            _ = await stopProcessAsync(proc, grace: Self.sigtermGracePeriod)
+        //
+        // `nil` when the deadline is `.unbounded`: there is no watchdog at all,
+        // rather than a watchdog with a very large number in it. That is the
+        // difference between "no deadline" and "a deadline nobody chose", and
+        // it is the whole point of the type.
+        let timeoutTask: Task<Void, Error>? = deadline.seconds.map { limit in
+            Task {
+                try await Task.sleep(nanoseconds: UInt64(max(0, limit) * 1_000_000_000))
+                // Timeout fired: record the limit then kill.
+                // SIGKILL causes NSTask to invoke terminationHandler, which resumes
+                // the continuation — no explicit continuation.resume() needed here.
+                // RESOLUTION, #21 x #25 (2026-11-30): `.set(true)` is #25's box API
+                // (`.fired` is no longer a member, so #21's spelling would not
+                // compile), and the ladder stays #21's SHARED async one.
+                firedLimit.withLock { $0 = limit }
+                // The async ladder (operator decision D4): graceful request, grace
+                // period, escalate — and it reports which happened. `Thread.sleep`
+                // here would park a cooperative thread, so this is the `await`
+                // variant, not the synchronous one wrapped in a Task. #25's side
+                // hand-rolled SIGTERM + Task.sleep + forceKill inline, which is what
+                // D4 deleted from all three call sites.
+                //
+                // The outcome is not surfaced to `run`'s caller yet: a timeout is
+                // already reported as `ShellError.timeout`, and widening that error
+                // to carry the stop outcome is a public API change that belongs with
+                // the consumer that needs it, not with this fix.
+                _ = await stopProcessAsync(proc, grace: Self.sigtermGracePeriod)
+            }
         }
 
         // The continuation yields the exit status when the kernel reported it
@@ -399,6 +488,10 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                     }
                     return
                 }
+                // The request governs the child BEFORE the caller's callback can
+                // run, so a `stop()` that arrived during the launch is already
+                // delivered by the time anybody is told a pid.
+                stop.attach(proc)
                 onSpawn?(proc.processIdentifier)
                 #if canImport(Glibc) || canImport(Musl)
                 Task.detached {
@@ -413,10 +506,10 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 #endif
             }
         } catch {
-            timeoutTask.cancel()
+            timeoutTask?.cancel()
             throw error
         }
-        timeoutTask.cancel()
+        timeoutTask?.cancel()
 
         let exitCode = kernelStatus ?? proc.terminationStatus
         // W1.4: bound the post-exit drain. The child has exited; give the
@@ -434,10 +527,19 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         drainGraceTask.cancel()
         let duration = Date().timeIntervalSince(start)
 
-        // Detect timeout: flag was set by the watchdog before process exited.
-        if timeoutFlag.withLock({ $0 }) {
-            throw ShellError.timeout(args: args, limit: timeout)
+        // Detect timeout: the watchdog recorded its limit before the process exited.
+        if let limit = firedLimit.withLock({ $0 }) {
+            throw ShellError.timeout(args: args, limit: limit)
         }
+
+        // A cancelled run reports the cancellation, not a result it did not
+        // finish. The child is already stopped by now — `onCancel` saw to that —
+        // so returning a `ShellCommandResult` here would hand the caller a
+        // partial buffer and an exit code that is really "killed by SIGTERM",
+        // dressed as the answer to the question they stopped asking. This is
+        // AFTER the timeout check on purpose: a deadline that fired is a more
+        // specific fact than the cancellation it then caused.
+        try Task.checkCancellation()
 
         return ShellCommandResult(exitCode: exitCode, stdout: stdout, stderr: stderr, duration: duration)
     }
