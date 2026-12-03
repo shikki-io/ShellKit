@@ -65,7 +65,6 @@ extension FileHandle {
 
 #if os(Windows)
 /// Non-blocking reads of an anonymous pipe on Windows.
-///
 /// Windows has no `poll(2)` for pipes and no `O_NONBLOCK`: a `ReadFile` on a
 /// synchronous pipe handle blocks until at least one byte arrives, and nothing
 /// can cancel it from another thread. `PeekNamedPipe` is the platform's answer —
@@ -73,12 +72,10 @@ extension FileHandle {
 /// the pump asks first and only ever reads a count it knows is there. That is
 /// what keeps ``PipePump/stop(waiting:)`` able to promise that no read is in
 /// flight, which is the whole contract its callers close descriptors on.
-///
 /// The HANDLE is taken once, at construction: on Windows
 /// swift-corelibs-foundation answers `FileHandle.fileDescriptor` by wrapping
 /// its HANDLE in a fresh CRT descriptor through `_open_osfhandle`, so asking
 /// per read would allocate a descriptor per read.
-///
 /// STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83) —
 /// in particular the assumption that `_get_osfhandle` round-trips the
 /// descriptor Foundation handed out.
@@ -145,45 +142,19 @@ struct WindowsPipeReader: @unchecked Sendable {
 // MARK: - PipePump
 
 /// Delivers a pipe's bytes to `onChunk` as they arrive and calls `onEnd` at EOF.
-///
 /// Darwin: a `readabilityHandler` (dispatch source), exactly as before.
-///
 /// Linux: a dedicated thread polling the descriptor in short slices. The
 /// dispatch-source route is unusable there for two reasons measured on
 /// swift:6.3-jammy: it is edge-triggered (see ``FileHandle/readAvailable``), and
 /// tearing a source down while its pipe is being closed crashed libdispatch's
 /// event loop in roughly 1 test run in 15. A thread has neither problem, and
 /// `Thread.cancel()` is its own stop flag, so there is no shared state to lock.
-///
 /// Windows: the same thread shape as Linux, over ``WindowsPipeReader`` instead
 /// of `poll`. A dispatch read source is not an option: libdispatch's Windows
 /// port backs those with sockets, not anonymous pipes, and `readabilityHandler`
 /// is built on one.
-///
 /// The pump retains `handle`, so the descriptor stays open until the thread has
 /// exited, however early the owner lets go of the `Pipe`.
-///
-/// `Sendable` and checked (spec 610d808a W4). Every stored property is a
-/// `let` of a `Sendable` type — the handle, two `@Sendable` closures and, off
-/// Apple, the reader loop, a stop flag, the reader thread's IDENTITY and the
-/// exit semaphore.
-///
-/// What it deliberately does NOT store is the `Thread`: corelibs-foundation
-/// declares `Thread` non-`Sendable`, and the musl cross build rejected exactly
-/// that property when the conformance was first made checked. The two things
-/// the stored thread was for are now expressed without it:
-///
-///   * stopping — `Thread.cancel()` only ever set a flag the loop polled, so
-///     the loop polls ``LockedState`` `stopRequested` instead; same semantics,
-///     one 20 ms slice of latency, as before;
-///   * "never wait for itself" — `stop(waiting:)` compared `Thread.current`
-///     against the stored thread. It now compares `ObjectIdentifier`s, which
-///     are `Sendable`. If the pump thread has already exited and its address
-///     were reused, the worst case is skipping a wait on a semaphore that is
-///     already signalled — which would have returned at once anyway.
-///
-/// The thread is created and started in ``start()`` from the stored loop,
-/// rather than created in `init` and started later.
 final class PipePump: Sendable {
     private let handle: FileHandle
     private let onChunk: @Sendable (Data) -> Void
@@ -207,7 +178,7 @@ final class PipePump: Sendable {
         let exited = self.exited
         let stopRequested = self.stopRequested
         self.loop = {
-            while !stopRequested.withLock { $0 } {
+            while !stopRequested.withLock({ $0 }) {
                 let (chunk, endOfFile) = handle.readAvailable(waitingMilliseconds: 20)
                 if !chunk.isEmpty { onChunk(chunk) }
                 if endOfFile {
@@ -228,7 +199,7 @@ final class PipePump: Sendable {
                 exited.signal()
                 return
             }
-            while !stopRequested.withLock { $0 } {
+            while !stopRequested.withLock({ $0 }) {
                 let (chunk, endOfFile) = reader.readAvailable()
                 if !chunk.isEmpty { onChunk(chunk) }
                 if endOfFile {
@@ -247,8 +218,6 @@ final class PipePump: Sendable {
     func start() {
         #if canImport(Glibc) || canImport(Musl) || os(Windows)
         let thread = Thread(block: loop)
-        // Recorded BEFORE the thread runs, so a `stop` issued from inside the
-        // very first `onChunk` already recognises its own thread.
         readerThread.withLock { $0 = ObjectIdentifier(thread) }
         thread.start()
         #else
@@ -271,9 +240,7 @@ final class PipePump: Sendable {
     func stop(waiting: Bool) {
         #if canImport(Glibc) || canImport(Musl) || os(Windows)
         stopRequested.withLock { $0 = true }
-        // A pump that was never started has no thread and nothing to wait for:
-        // `exited` would only ever time out.
-        guard let reader = readerThread.withLock { $0 } else { return }
+        guard let reader = readerThread.withLock({ $0 }) else { return }
         if waiting, ObjectIdentifier(Thread.current) != reader {
             _ = exited.wait(timeout: .now() + 2)
         }

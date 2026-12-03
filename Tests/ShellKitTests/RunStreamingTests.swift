@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import Testing
 
@@ -19,7 +20,7 @@ struct RunStreamingTests {
     /// after exit, this is not streaming.
     @Test("stdout chunks arrive before the process exits")
     func chunksArriveDuringTheRun() async throws {
-        let firstChunkAt = LockedBox<Date?>(nil)
+        let firstChunkAt = LockedState<Date?>(nil)
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -41,7 +42,7 @@ struct RunStreamingTests {
     /// BOTH (live re-emit AND counts parsed from the whole output).
     @Test("the full output is still returned alongside the live chunks")
     func bufferIsStillReturned() async throws {
-        let streamed = LockedBox(Data())
+        let streamed = LockedState(Data())
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -58,7 +59,7 @@ struct RunStreamingTests {
 
     @Test("stderr streams independently of stdout")
     func stderrStreamsToo() async throws {
-        let err = LockedBox(Data())
+        let err = LockedState(Data())
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -90,13 +91,6 @@ struct RunStreamingTests {
         #expect(result.stdoutString == "plain")
     }
 }
-
-// The sinks below fire synchronously on the pump's reader thread — the public
-// `onStdout`/`onStderr` contract is a non-async `@Sendable (Data) -> Void` — so
-// what they record is shared state with a synchronous writer. That is the
-// lock-box case, and it uses the package's ONE box, `LockedBox`, instead of the
-// private lock class this file used to declare under the stdlib primitive's
-// own name, `Mutex` (spec 610d808a W4, ratchet rule 2).
 
 /// A conformer that implements ONLY `run` — the shape every existing test
 /// double in the fleet has (`ParityStubExecutor`, `StubShellExecutor`,
@@ -133,7 +127,7 @@ struct LegacyConformerTests {
     @Test("the default runStreaming delegates to run and never calls the sinks")
     func defaultStreamingDelegates() async throws {
         let exec: any ShellExecutorProtocol = LegacyConformer()
-        let sinkCalled = LockedBox(false)
+        let sinkCalled = LockedState(false)
         let result = try await exec.runStreaming(
             ["true"], cwd: nil, env: nil, timeout: 1, stdin: nil,
             onStdout: { _ in sinkCalled.withLock { $0 = true } }, onStderr: nil)

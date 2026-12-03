@@ -41,7 +41,6 @@ public enum DetachedOutput: Sendable, Equatable {
 
 /// A child started and deliberately not awaited.
 ///
-/// ## Why a `Sendable` class and not an actor (review r4738026059's rule,
 /// ## applied to the file the threads did not name)
 ///
 /// The operator's three threads named `InteractiveProcess`, `TimedShellExecutor`
@@ -55,13 +54,7 @@ public enum DetachedOutput: Sendable, Equatable {
 /// that must complete on every path. An actor would put a suspension point in
 /// front of it, and a task cancelled mid-grace leaves the child alive. So the
 /// handle and the teardown stay synchronous, and the only mutable state (the
-/// `reaped` latch) moved into ``LockedState`` where the lock is justified once.
 ///
-/// The conformance is CHECKED, not asserted (spec 610d808a W4, §Pending 2):
-/// with the attribute dropped, the compiler accepts every stored property —
-/// `Process` is `Sendable` in the SDK and on corelibs-foundation, and the latch
-/// is a checked-`Sendable` ``LockedState``. `terminate()` stays idempotent
-/// through that latch — two threads racing it produce one teardown.
 public final class DetachedProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL. Same contract as ``InteractiveProcess``.
     public static let terminationGrace: TimeInterval = 2.0

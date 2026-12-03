@@ -146,7 +146,6 @@ public enum ExecutableResolver {
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
 ///   ``Process/forceKill()``.
-/// ## Why this stays a `final class`, not an actor
 /// ## (review thread r4738026059)
 ///
 /// The operator asked the same question here as on `PipeDrain`, and the answer
@@ -163,16 +162,8 @@ public enum ExecutableResolver {
 ///
 /// So the resource handle and the teardown stay **synchronous and
 /// resource-owning**, and what moved out is the only thing the lock was
-/// guarding: the two `Bool`s. They now live in ``LockedState``, where the lock
 /// and the reason for it are stated once. This type holds no lock of its own.
 ///
-/// The conformance is CHECKED, not asserted (spec 610d808a W4, §Pending 2).
-/// Measured by dropping the attribute and reading the compiler: `Process` and
-/// `FileHandle` were never the obstacle (both are `Sendable` in the SDK); the
-/// only stored property it rejected was ShellKit's own `PipePump`, which is
-/// now checked-`Sendable` too. Every stored property is a `let`, the only
-/// mutable state lives in ``LockedState``es, and `terminate()` is idempotent
-/// through the `tornDown` latch, so two threads racing it produce one teardown.
 public final class InteractiveProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
@@ -185,9 +176,7 @@ public final class InteractiveProcess: Sendable {
     private let stderrReader: FileHandle
     private let stderrPump: PipePump
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
-    /// Teardown-once latch. A `LockedState` rather than a `var` behind this
     /// type's own `NSLock` (review r4738026059): one lock, one justification,
-    /// stated in `LockedState`.
     private let tornDownBox = LockedState(false)
     /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
     /// launched blocks forever — the first version of this type hung the
@@ -404,7 +393,6 @@ public final class InteractiveProcess: Sendable {
         //
         // RESOLUTION, #21 x #25 (2026-11-30): both sides rewrote this method.
         // #21 gave it a RETURN VALUE and delegated the kill ladder to the one
-        // shared `stopProcess`; #25 replaced the raw lock with `LockedState`. Both
         // are kept: the latch and the launched read come from #25, the public
         // contract and the shared ladder from #21. Taking #25's inline ladder
         // instead would have re-created exactly what D4 deleted.
@@ -413,7 +401,7 @@ public final class InteractiveProcess: Sendable {
         stderrPump.stop(waiting: true)  // no read can race the close() below
         try? stdinWriter.close()
         var outcome = ProcessStopOutcome.alreadyExited
-        if launchedBox.withLock { $0 } {
+        if launchedBox.withLock({ $0 }) {
             // One shared implementation for all three subprocess shapes
             // (operator decision D4): graceful request, grace period, escalate,
             // and report which of those actually happened. Hand-rolling the
@@ -427,7 +415,7 @@ public final class InteractiveProcess: Sendable {
         return outcome
     }
 
-    private var isTornDown: Bool { tornDownBox.withLock { $0 } }
+    private var isTornDown: Bool { tornDownBox.withLock({ $0 }) }
 }
 
 // MARK: - BoundedSink
@@ -438,7 +426,6 @@ public final class InteractiveProcess: Sendable {
 /// it cannot be an actor without a `Task { }` per chunk — and tasks enqueued
 /// from one thread have no ordering guarantee, which would interleave the
 /// stderr bytes this type exists to collect in order. That is the exception the
-/// operator named, so the state stays lock-guarded — but in `LockedState`, which
 /// means this type needs no `@unchecked Sendable` of its own: every stored
 /// property is now a `let` (review r4738026059).
 private final class BoundedSink: Sendable {
@@ -457,7 +444,7 @@ private final class BoundedSink: Sendable {
     }
 
     func text() -> String {
-        String(data: state.withLock { $0 }, encoding: .utf8)?
+        String(data: state.withLock({ $0 }), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 }

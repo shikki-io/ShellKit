@@ -313,11 +313,9 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         //
         // Guard against double-resume: terminationHandler can fire in a narrow
         // window even if proc.run() throws synchronously on some error paths.
-        // One `LockedState` instead of a bespoke `@unchecked Sendable` class per
         // flag (review threads r4738026059 / r4738033569). The CAS still runs
         // under one acquisition — `withLock` is what makes "resume exactly
         // once" atomic with the flag recording it — and the justification now
-        // lives in `LockedState` instead of being absent here.
         let resumedBox = LockedState(false)
 
         // Timeout watchdog: fires concurrently with the wait continuation.
@@ -399,7 +397,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 }
                 #if canImport(Glibc) || canImport(Musl)
                 Task.detached {
-                    while !resumedBox.withLock { $0 } {
+                    while !resumedBox.withLock({ $0 }) {
                         if let status = proc.kernelReportedExitStatus {
                             resumedBox.claimOnce { continuation.resume(returning: status) }
                             return
@@ -432,7 +430,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         let duration = Date().timeIntervalSince(start)
 
         // Detect timeout: flag was set by the watchdog before process exited.
-        if timeoutFlag.withLock { $0 } {
+        if timeoutFlag.withLock({ $0 }) {
             throw ShellError.timeout(args: args, limit: timeout)
         }
 
@@ -499,7 +497,6 @@ actor PipeDrain {
         // Both closures capture ONLY `Sendable` values — the continuation and
         // the caller's `@Sendable` sink. Capturing `self` here would make the
         // pump's synchronous callback reach an actor, which is the `Task { }`
-        // per chunk that reorders output; see `LockedState`'s header.
         self.pump = PipePump(
             handle: handle,
             onChunk: { chunk in
