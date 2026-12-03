@@ -143,6 +143,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     ///     cheap and non-blocking: a slow sink stalls the drain, which is what
     ///     re-introduces the pipe-deadlock class (H6). Buffer and hand off.
     ///   - onStderr: same contract for stderr.
+    ///   - onSpawn: called once with the child's pid, after it launched and before it is awaited.
     public func runStreaming(
         _ args: [String],
         cwd: String? = nil,
@@ -150,7 +151,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         timeout: TimeInterval = 10,
         stdin: Data? = nil,
         onStdout: (@Sendable (Data) -> Void)? = nil,
-        onStderr: (@Sendable (Data) -> Void)? = nil
+        onStderr: (@Sendable (Data) -> Void)? = nil,
+        onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
         // Acquire permit — suspends here if concurrency cap is reached (H7 fix).
         await semaphore.wait()
@@ -171,7 +173,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 timeout: timeout,
                 stdin: stdin,
                 onStdout: onStdout,
-                onStderr: onStderr
+                onStderr: onStderr,
+                onSpawn: onSpawn
             )
         } onCancel: {
             // If the outer Task is cancelled, nothing extra to do here —
@@ -255,14 +258,15 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         return proc
     }
 
-    private static func spawnAndWait(
+    static func spawnAndWait(
         args: [String],
         cwd: String?,
         env: [String: String]?,
         timeout: TimeInterval,
         stdin: Data?,
         onStdout: (@Sendable (Data) -> Void)? = nil,
-        onStderr: (@Sendable (Data) -> Void)? = nil
+        onStderr: (@Sendable (Data) -> Void)? = nil,
+        onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
         let start = Date()
 
@@ -395,6 +399,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                     }
                     return
                 }
+                onSpawn?(proc.processIdentifier)
                 #if canImport(Glibc) || canImport(Musl)
                 Task.detached {
                     while !resumedBox.withLock({ $0 }) {
