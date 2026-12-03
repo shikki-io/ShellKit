@@ -1,3 +1,4 @@
+import CoreKitTestSupport
 import Foundation
 import Testing
 @testable import ShellKit
@@ -202,7 +203,7 @@ struct ShellKitPortabilityRatchetTests {
     // MARK: - Scanner
 
     private static func scanRoots() -> [(String, URL)] {
-        let packageRoot = sourcesRoot().deletingLastPathComponent().deletingLastPathComponent()
+        let packageRoot = TestPackagePaths.packageRoot()
         return [
             ("Sources", sourcesRoot()),
             ("Tests", packageRoot.appending(path: "Tests", directoryHint: .isDirectory)),
@@ -240,14 +241,7 @@ struct ShellKitPortabilityRatchetTests {
     }
 
     private static func sourcesRoot() -> URL {
-        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        while dir.path != "/" {
-            if FileManager.default.fileExists(atPath: dir.appending(path: "Package.swift").path) {
-                return dir.appending(path: "Sources/ShellKit", directoryHint: .isDirectory)
-            }
-            dir = dir.deletingLastPathComponent()
-        }
-        fatalError("no Package.swift above \(#filePath)")
+        TestPackagePaths.sourcesRoot(ofModule: "ShellKit")
     }
 
     private static func lines(of file: URL) throws -> [String] {
@@ -263,7 +257,7 @@ struct ShellKitPortabilityRatchetTests {
 
     private static func isInPlatformSubtree(_ file: URL, root: URL) -> Bool {
         relative(file, root: root)
-            .split(separator: "/", omittingEmptySubsequences: true)
+            .split(separator: PlatformPaths.pathSeparator, omittingEmptySubsequences: true)
             .contains(Substring(platformSubtree))
     }
 

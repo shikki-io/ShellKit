@@ -102,7 +102,7 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 1. The pid is available, which is the whole point
 
     func testPidIsAvailableAndChildRuns() async throws {
-        let child = try DetachedProcess(["/bin/sh", "-c", "sleep 2"])
+        let child = try DetachedProcess([HostPath.sh, "-c", "sleep 2"])
         XCTAssertGreaterThan(child.processIdentifier, 0, "a tracker cannot reap what it cannot name")
         XCTAssertTrue(child.isRunning)
         child.terminate()
@@ -113,7 +113,7 @@ final class DetachedProcessTests: XCTestCase {
     func testChattyChildCompletesWithDiscardedOutput() async throws {
         // 400 KiB of stdout — six times the pipe buffer. A piped primitive
         // that nobody drains deadlocks here; this one must exit cleanly.
-        let child = try DetachedProcess(["/bin/sh", "-c", "yes shikki | head -50000"])
+        let child = try DetachedProcess([HostPath.sh, "-c", "yes shikki | head -50000"])
         let code = await child.exitCode()
         XCTAssertEqual(code, 0)
     }
@@ -123,10 +123,10 @@ final class DetachedProcessTests: XCTestCase {
     func testOutputGoesToTheFileAndAppends() async throws {
         let log = try scratch("dispatch.log")
         let first = try DetachedProcess(
-            ["/bin/sh", "-c", "echo out; echo err 1>&2"], output: .file(log))
+            [HostPath.sh, "-c", "echo out; echo err 1>&2"], output: .file(log))
         let firstCode = await first.exitCode()
         XCTAssertEqual(firstCode, 0)
-        let second = try DetachedProcess(["/bin/sh", "-c", "echo again"], output: .file(log))
+        let second = try DetachedProcess([HostPath.sh, "-c", "echo again"], output: .file(log))
         let secondCode = await second.exitCode()
         XCTAssertEqual(secondCode, 0)
 
@@ -139,7 +139,7 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 4. The exit code survives, so a dispatcher can report honestly
 
     func testExitCodeIsReported() async throws {
-        let child = try DetachedProcess(["/bin/sh", "-c", "exit 42"])
+        let child = try DetachedProcess([HostPath.sh, "-c", "exit 42"])
         let code = await child.exitCode()
         XCTAssertEqual(code, 42)
     }
@@ -149,13 +149,14 @@ final class DetachedProcessTests: XCTestCase {
     func testArgumentsAreNotReparsedByAShell() async throws {
         // Through `sh -c` this would substitute a command. As argv it is text.
         let log = try scratch("argv.log")
+        let marker = try scratch("should-not-exist").path
         let child = try DetachedProcess(
-            ["/bin/echo", "$(touch /tmp/shellkit-should-not-exist)"], output: .file(log))
+            [HostPath.echo, "$(touch \(marker))"], output: .file(log))
         let code = await child.exitCode()
         XCTAssertEqual(code, 0)
         let text = try String(contentsOf: log, encoding: .utf8)
         XCTAssertTrue(text.contains("$(touch"), "argv must reach the child verbatim: \(text)")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: "/tmp/shellkit-should-not-exist"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
     }
 
     // MARK: - 6. A bare name resolves through PATH; an unknown one fails loudly
@@ -176,7 +177,7 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 7. terminate() stops the child and is idempotent
 
     func testTerminateStopsTheChildAndIsIdempotent() async throws {
-        let child = try DetachedProcess(["/bin/sh", "-c", "sleep 30"])
+        let child = try DetachedProcess([HostPath.sh, "-c", "sleep 30"])
         child.terminate()
         XCTAssertFalse(child.isRunning, "SIGTERM then SIGKILL — no survivor")
         child.terminate()  // must not trap, must not hang

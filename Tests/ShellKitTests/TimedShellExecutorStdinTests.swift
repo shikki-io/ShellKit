@@ -9,7 +9,7 @@ struct TimedShellExecutorStdinTests {
     func nilStdinIsNullDevice() async throws {
         let sut = TimedShellExecutor()
         let result = try await sut.run(
-            ["/bin/sh", "-c", "if [ /dev/stdin -ef /dev/null ]; then echo null; else echo inherited; fi"],
+            [HostPath.sh, "-c", "if [ /dev/stdin -ef /dev/null ]; then echo null; else echo inherited; fi"],
             cwd: nil, env: nil, timeout: 10, stdin: nil
         )
         #expect(result.exitCode == 0)
@@ -20,7 +20,7 @@ struct TimedShellExecutorStdinTests {
     func readToEOFReturnsImmediately() async throws {
         let sut = TimedShellExecutor()
         let started = Date()
-        let result = try await sut.run(["/bin/cat"], cwd: nil, env: nil, timeout: 10, stdin: nil)
+        let result = try await sut.run([HostPath.cat], cwd: nil, env: nil, timeout: 10, stdin: nil)
         #expect(result.exitCode == 0)
         #expect(result.stdoutString.isEmpty)
         #expect(Date().timeIntervalSince(started) < 5)
@@ -30,7 +30,7 @@ struct TimedShellExecutorStdinTests {
     func explicitStdinStillDelivered() async throws {
         let sut = TimedShellExecutor()
         let result = try await sut.run(
-            ["/bin/cat"], cwd: nil, env: nil, timeout: 10, stdin: Data("payload".utf8)
+            [HostPath.cat], cwd: nil, env: nil, timeout: 10, stdin: Data("payload".utf8)
         )
         #expect(result.stdoutString == "payload")
     }

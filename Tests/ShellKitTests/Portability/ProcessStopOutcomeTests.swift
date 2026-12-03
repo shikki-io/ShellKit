@@ -1,3 +1,4 @@
+import CoreKitTestSupport
 import Foundation
 import Testing
 @testable import ShellKit
@@ -26,7 +27,7 @@ struct ProcessStopOutcomeTests {
     @Test("a child that honours SIGTERM reports .graceful")
     func honouringChildIsGraceful() async throws {
         let proc = try InteractiveProcess(
-            executablePath: "/bin/sh",
+            executablePath: HostPath.sh,
             arguments: ["-c", "while :; do sleep 0.2; done"]
         )
         try await Task.sleep(for: .milliseconds(200))
@@ -45,7 +46,7 @@ struct ProcessStopOutcomeTests {
     @Test("a child that ignores SIGTERM reports .hardTerminated, never .graceful")
     func ignoringChildIsHardTerminated() async throws {
         let proc = try InteractiveProcess(
-            executablePath: "/bin/sh",
+            executablePath: HostPath.sh,
             arguments: ["-c", #"trap "" TERM; while :; do sleep 0.2; done"#]
         )
         // Let the trap install, or we race the shell's startup and the child
@@ -63,7 +64,7 @@ struct ProcessStopOutcomeTests {
     /// the first call. It is already gone, so `.alreadyExited`.
     @Test("terminate() is idempotent and the repeat reports .alreadyExited")
     func repeatTerminateReportsAlreadyExited() async throws {
-        let proc = try InteractiveProcess(executablePath: "/bin/sh", arguments: ["-c", "while :; do sleep 0.2; done"])
+        let proc = try InteractiveProcess(executablePath: HostPath.sh, arguments: ["-c", "while :; do sleep 0.2; done"])
         try await Task.sleep(for: .milliseconds(200))
         _ = proc.terminate()
         #expect(proc.terminate() == .alreadyExited)
@@ -75,11 +76,11 @@ struct ProcessStopOutcomeTests {
     /// of them ended up with its escalation inside `#if canImport(Darwin)`.
     @Test("DetachedProcess reports the same outcomes through the same seam")
     func detachedProcessReportsOutcomes() async throws {
-        let honouring = try DetachedProcess(["/bin/sh", "-c", "sleep 30"])
+        let honouring = try DetachedProcess([HostPath.sh, "-c", "sleep 30"])
         #expect(honouring.terminate() == .graceful)
         #expect(honouring.terminate() == .alreadyExited)
 
-        let ignoring = try DetachedProcess(["/bin/sh", "-c", #"trap "" TERM; sleep 30"#])
+        let ignoring = try DetachedProcess([HostPath.sh, "-c", #"trap "" TERM; sleep 30"#])
         try await Task.sleep(for: .milliseconds(300))
         let outcome = ignoring.terminate()
         #expect(outcome == .hardTerminated, "got \(outcome)")
@@ -91,7 +92,7 @@ struct ProcessStopOutcomeTests {
     /// "nothing to do" is never counted as "asked nicely and it complied".
     @Test("an already-exited child reports .alreadyExited, not .graceful")
     func alreadyExitedIsItsOwnAnswer() async throws {
-        let proc = try DetachedProcess(["/bin/sh", "-c", "exit 0"])
+        let proc = try DetachedProcess([HostPath.sh, "-c", "exit 0"])
         _ = await proc.exitCode()
         #expect(proc.terminate() == .alreadyExited)
     }
@@ -160,13 +161,6 @@ struct ProcessStopOutcomeTests {
     }
 
     private static func platformRoot() -> URL {
-        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        while dir.path != "/" {
-            if FileManager.default.fileExists(atPath: dir.appending(path: "Package.swift").path) {
-                return dir.appending(path: "Sources/ShellKit/Platform", directoryHint: .isDirectory)
-            }
-            dir = dir.deletingLastPathComponent()
-        }
-        fatalError("no Package.swift above \(#filePath)")
+        TestPackagePaths.sourcesRoot(ofModule: "ShellKit").appending(path: "Platform", directoryHint: .isDirectory)
     }
 }

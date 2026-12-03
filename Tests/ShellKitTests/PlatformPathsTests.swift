@@ -26,7 +26,8 @@ struct PlatformPathsTests {
         #expect(PlatformPaths.pathSeparator == "\\")
         #expect(PlatformPaths.searchPathSeparator == ";")
         #else
-        #expect(PlatformPaths.pathSeparator == "/")
+        // The definition's own test: the expected value IS the literal.
+        #expect(PlatformPaths.pathSeparator == "/") // swiftlint:disable:this hardcoded_path_construction
         #expect(PlatformPaths.searchPathSeparator == ":")
         #endif
     }
@@ -41,7 +42,7 @@ struct PlatformPathsTests {
         #expect(PlatformPaths.isAbsolute("\\\\host\\share\\tool.exe"))
         #expect(!PlatformPaths.isAbsolute("\\drive-relative.exe"))
         #else
-        #expect(PlatformPaths.isAbsolute("/bin/sh"))
+        #expect(PlatformPaths.isAbsolute(HostPath.sh))
         #expect(!PlatformPaths.isAbsolute("C:\\Windows\\System32\\cmd.exe"))
         #endif
         #expect(!PlatformPaths.isAbsolute("sh"))
@@ -83,8 +84,8 @@ struct PlatformPathsTests {
     @Test("a bare name still resolves through PATH, and nonsense still returns nil")
     func resolverBehaviourIsUnchangedOnPOSIX() {
         #if !os(Windows)
-        #expect(ExecutableResolver.resolve("sh", searchPath: "/nonexistent:/bin") == "/bin/sh")
-        #expect(ExecutableResolver.resolve("/bin/sh") == "/bin/sh")
+        #expect(ExecutableResolver.resolve("sh", searchPath: "/nonexistent:/bin") == HostPath.sh)
+        #expect(ExecutableResolver.resolve(HostPath.sh) == HostPath.sh)
         #expect(ExecutableResolver.resolve("definitely-not-a-binary-2026", searchPath: "/bin:/usr/bin") == nil)
         #expect(ExecutableResolver.resolve("/nonexistent/binary") == nil)
         // An empty search path searches nothing — the pre-refactor contract.
@@ -102,12 +103,33 @@ struct PlatformPathsTests {
         #if !os(Windows)
         #expect(
             TimedShellExecutor.launchPlan(for: ["true", "--flag"])
-                == .init(executable: "/usr/bin/env", arguments: ["true", "--flag"])
+                == .init(executable: HostPath.env, arguments: ["true", "--flag"])
         )
         #expect(
-            TimedShellExecutor.launchPlan(for: ["/usr/bin/true", "--flag"])
-                == .init(executable: "/usr/bin/true", arguments: ["--flag"])
+            TimedShellExecutor.launchPlan(for: [HostPath.trueCommand, "--flag"])
+                == .init(executable: HostPath.trueCommand, arguments: ["--flag"])
         )
         #endif
     }
+
+    #if !os(Windows)
+    @Test("every HostPath binary exists and is executable on this host")
+    func hostBinariesAreReal() {
+        let table = [
+            HostPath.sh, HostPath.env, HostPath.cat, HostPath.echo,
+            HostPath.sleep, HostPath.trueCommand, HostPath.falseCommand,
+        ]
+        for path in table {
+            #expect(PlatformPaths.isAbsolute(path), "\(path) is not absolute")
+            #expect(FileManager.default.isExecutableFile(atPath: path), "\(path) is not an executable on this host")
+        }
+    }
+
+    @Test("HostPath composes on the platform separator")
+    func hostPathComposes() {
+        let sep = String(PlatformPaths.pathSeparator)
+        #expect(HostPath.absolute("proc", "42", "stat") == ["", "proc", "42", "stat"].joined(separator: sep))
+        #expect(HostPath.root == sep)
+    }
+    #endif
 }

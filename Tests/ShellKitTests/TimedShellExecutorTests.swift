@@ -232,7 +232,7 @@ final class TimedShellExecutorTests: XCTestCase {
     private static func isGone(_ pid: Int32) -> Bool {
         if kill(pid, 0) != 0 { return errno == ESRCH }
         #if os(Linux)
-        if let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+        if let stat = try? String(contentsOfFile: HostPath.absolute("proc", "\(pid)", "stat"), encoding: .utf8),
            let close = stat.lastIndex(of: ")") {
             return stat[stat.index(close, offsetBy: 2)...].first == "Z"
         }
@@ -281,24 +281,24 @@ final class TimedShellExecutorTests: XCTestCase {
     // MARK: - Launch plan (absolute executable execs directly — DYLD_* survive)
 
     func testAbsoluteExecutableIsExecdDirectly() {
-        let plan = TimedShellExecutor.launchPlan(for: ["/usr/bin/true", "--flag", "x"])
-        XCTAssertEqual(plan, .init(executable: "/usr/bin/true", arguments: ["--flag", "x"]))
+        let plan = TimedShellExecutor.launchPlan(for: [HostPath.trueCommand, "--flag", "x"])
+        XCTAssertEqual(plan, .init(executable: HostPath.trueCommand, arguments: ["--flag", "x"]))
     }
 
     func testBareNameGoesThroughEnvForPathLookup() {
         let plan = TimedShellExecutor.launchPlan(for: ["true", "--flag"])
-        XCTAssertEqual(plan, .init(executable: "/usr/bin/env", arguments: ["true", "--flag"]))
+        XCTAssertEqual(plan, .init(executable: HostPath.env, arguments: ["true", "--flag"]))
     }
 
     func testEmptyArgvStillHasAnExecutable() {
-        XCTAssertEqual(TimedShellExecutor.launchPlan(for: []).executable, "/usr/bin/env")
+        XCTAssertEqual(TimedShellExecutor.launchPlan(for: []).executable, HostPath.env)
     }
 
     func testAbsoluteExecutableRunsAndReturnsItsExitCode() async throws {
         let executor = TimedShellExecutor()
-        let result = try await executor.run(["/usr/bin/false"], timeout: 5)
+        let result = try await executor.run([HostPath.falseCommand], timeout: 5)
         XCTAssertEqual(result.exitCode, 1)
-        let ok = try await executor.run(["/usr/bin/true"], timeout: 5)
+        let ok = try await executor.run([HostPath.trueCommand], timeout: 5)
         XCTAssertEqual(ok.exitCode, 0)
     }
 
@@ -329,7 +329,7 @@ final class TimedShellExecutorTests: XCTestCase {
         let executor = TimedShellExecutor(maxConcurrent: 1)
         let start = Date()
         for _ in 0..<50 {
-            _ = try await executor.run(["/usr/bin/true"], cwd: nil, env: nil, timeout: 2, stdin: nil)
+            _ = try await executor.run([HostPath.trueCommand], cwd: nil, env: nil, timeout: 2, stdin: nil)
         }
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertLessThan(elapsed, 5.0,

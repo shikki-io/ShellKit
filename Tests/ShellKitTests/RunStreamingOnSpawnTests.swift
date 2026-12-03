@@ -11,7 +11,7 @@ struct RunStreamingOnSpawnTests {
         let sut = TimedShellExecutor()
         let reported = LockedState<[Int32]>([])
         let result = try await sut.runStreaming(
-            ["/bin/sh", "-c", "echo $$"],
+            [HostPath.sh, "-c", "echo $$"],
             timeout: 10,
             onSpawn: { pid in reported.withLock { $0.append(pid) } }
         )
@@ -27,7 +27,7 @@ struct RunStreamingOnSpawnTests {
         let sut = TimedShellExecutor()
         let aliveAtSpawn = LockedState<Bool?>(nil)
         _ = try await sut.runStreaming(
-            ["/bin/sleep", "1"],
+            [HostPath.sleep, "1"],
             timeout: 10,
             onSpawn: { pid in aliveAtSpawn.withLock { $0 = kill(pid, 0) == 0 } }
         )

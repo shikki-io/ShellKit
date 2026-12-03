@@ -222,7 +222,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             let executable = ExecutableResolver.resolve(first) ?? first
             return LaunchPlan(executable: executable, arguments: Array(args.dropFirst()))
             #else
-            return LaunchPlan(executable: "/usr/bin/env", arguments: args)
+            return LaunchPlan(executable: HostPath.env, arguments: args)
             #endif
         }
         return LaunchPlan(executable: first, arguments: Array(args.dropFirst()))

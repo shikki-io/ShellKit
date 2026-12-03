@@ -16,11 +16,15 @@ import WinSDK
 /// named once so no call site carries a literal.
 public enum PlatformPaths {
     /// What separates one directory from the next inside a path.
+    ///
+    /// This is the definition every composed path (`HostPath`, the ratchets)
+    /// derives from, so it is the one place the separator is a literal: the
+    /// `hardcoded_path_construction` disable below is scoped to that line.
     public static var pathSeparator: Character {
         #if os(Windows)
         return "\\"
         #else
-        return "/"
+        return "/" // swiftlint:disable:this hardcoded_path_construction
         #endif
     }
 
@@ -45,9 +49,11 @@ public enum PlatformPaths {
         if path.hasPrefix("\\\\") || path.hasPrefix("//") { return true }  // UNC
         let chars = Array(path)
         guard chars.count >= 3, chars[0].isLetter, chars[1] == ":" else { return false }
-        return chars[2] == "\\" || chars[2] == "/"
+        // Windows accepts both separators after a drive letter; this names the
+        // alternate one, so it cannot be `pathSeparator`.
+        return chars[2] == "\\" || chars[2] == "/" // swiftlint:disable:this hardcoded_path_construction
         #else
-        return path.hasPrefix("/")
+        return path.hasPrefix(String(pathSeparator))
         #endif
     }
 
