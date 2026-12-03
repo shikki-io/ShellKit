@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -145,7 +146,6 @@ public enum ExecutableResolver {
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
 ///   ``Process/forceKill()``.
-/// ## Why this stays a `final class` with `@unchecked Sendable`
 /// ## (review thread r4738026059)
 ///
 /// The operator asked the same question here as on `PipeDrain`, and the answer
@@ -162,20 +162,9 @@ public enum ExecutableResolver {
 ///
 /// So the resource handle and the teardown stay **synchronous and
 /// resource-owning**, and what moved out is the only thing the lock was
-/// guarding: the two `Bool`s. They now live in ``LockedBox``, where the lock
 /// and the reason for it are stated once. This type holds no lock of its own.
 ///
-/// What makes the conformance sound, rather than merely asserted:
-///   * every stored property is a `let` — `process`, the three handles, the
-///     pump, the sink, and the two boxes;
-///   * the only mutable state is inside those boxes, which serialise it;
-///   * `Process` and `FileHandle` are themselves safe for the operations used
-///     here (`terminate`, `waitForExit`, `close`), and `terminate()` is
-///     idempotent through the `tornDown` latch, so two threads racing it
-///     produce one teardown;
-///   * nothing hands out a reference to `process` or the handles, so no caller
-///     can mutate them behind the latch.
-public final class InteractiveProcess: @unchecked Sendable {
+public final class InteractiveProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
     /// How much of the child's stderr is kept (the tail is what matters).
@@ -187,14 +176,12 @@ public final class InteractiveProcess: @unchecked Sendable {
     private let stderrReader: FileHandle
     private let stderrPump: PipePump
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
-    /// Teardown-once latch. A `LockedBox` rather than a `var` behind this
     /// type's own `NSLock` (review r4738026059): one lock, one justification,
-    /// stated in `LockedBox`.
-    private let tornDownBox = LockedBox(false)
+    private let tornDownBox = LockedState(false)
     /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
     /// launched blocks forever — the first version of this type hung the
     /// whole test bundle from `deinit` after a failed spawn.
-    private let launchedBox = LockedBox(false)
+    private let launchedBox = LockedState(false)
     #if os(Windows)
     /// Built once: on Windows every `FileHandle.fileDescriptor` allocates a
     /// fresh CRT descriptor over the same handle.
@@ -288,12 +275,12 @@ public final class InteractiveProcess: @unchecked Sendable {
 
         do {
             try proc.run()
-            launchedBox.set(true)
+            launchedBox.withLock { $0 = true }
         } catch {
             stderrPump.stop(waiting: true)
             // Nothing to reap, and `deinit` must not wait on a child that
             // never launched: claim the latch so `terminate()` is a no-op.
-            tornDownBox.set(true)
+            tornDownBox.withLock { $0 = true }
             throw ShellError.launchFailed(args: [executablePath] + arguments, underlying: error.localizedDescription)
         }
     }
@@ -406,7 +393,6 @@ public final class InteractiveProcess: @unchecked Sendable {
         //
         // RESOLUTION, #21 x #25 (2026-11-30): both sides rewrote this method.
         // #21 gave it a RETURN VALUE and delegated the kill ladder to the one
-        // shared `stopProcess`; #25 replaced the raw lock with `LockedBox`. Both
         // are kept: the latch and the launched read come from #25, the public
         // contract and the shared ladder from #21. Taking #25's inline ladder
         // instead would have re-created exactly what D4 deleted.
@@ -415,7 +401,7 @@ public final class InteractiveProcess: @unchecked Sendable {
         stderrPump.stop(waiting: true)  // no read can race the close() below
         try? stdinWriter.close()
         var outcome = ProcessStopOutcome.alreadyExited
-        if launchedBox.current {
+        if launchedBox.withLock({ $0 }) {
             // One shared implementation for all three subprocess shapes
             // (operator decision D4): graceful request, grace period, escalate,
             // and report which of those actually happened. Hand-rolling the
@@ -429,7 +415,7 @@ public final class InteractiveProcess: @unchecked Sendable {
         return outcome
     }
 
-    private var isTornDown: Bool { tornDownBox.current }
+    private var isTornDown: Bool { tornDownBox.withLock({ $0 }) }
 }
 
 // MARK: - BoundedSink
@@ -440,11 +426,10 @@ public final class InteractiveProcess: @unchecked Sendable {
 /// it cannot be an actor without a `Task { }` per chunk — and tasks enqueued
 /// from one thread have no ordering guarantee, which would interleave the
 /// stderr bytes this type exists to collect in order. That is the exception the
-/// operator named, so the state stays lock-guarded — but in `LockedBox`, which
 /// means this type needs no `@unchecked Sendable` of its own: every stored
 /// property is now a `let` (review r4738026059).
 private final class BoundedSink: Sendable {
-    private let state = LockedBox(Data())
+    private let state = LockedState(Data())
     private let capacity: Int
 
     init(capacity: Int) { self.capacity = capacity }
@@ -459,7 +444,7 @@ private final class BoundedSink: Sendable {
     }
 
     func text() -> String {
-        String(data: state.current, encoding: .utf8)?
+        String(data: state.withLock({ $0 }), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 }

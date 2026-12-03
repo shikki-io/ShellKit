@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 // MARK: - DetachedProcess
@@ -40,7 +41,6 @@ public enum DetachedOutput: Sendable, Equatable {
 
 /// A child started and deliberately not awaited.
 ///
-/// ## Why `@unchecked Sendable` and not an actor (review r4738026059's rule,
 /// ## applied to the file the threads did not name)
 ///
 /// The operator's three threads named `InteractiveProcess`, `TimedShellExecutor`
@@ -54,18 +54,14 @@ public enum DetachedOutput: Sendable, Equatable {
 /// that must complete on every path. An actor would put a suspension point in
 /// front of it, and a task cancelled mid-grace leaves the child alive. So the
 /// handle and the teardown stay synchronous, and the only mutable state (the
-/// `reaped` latch) moved into ``LockedBox`` where the lock is justified once.
 ///
-/// What makes the conformance sound: `process` is a `let` that never escapes,
-/// the latch is serialised by the box, and `terminate()` is idempotent through
-/// it — two threads racing it produce one teardown.
-public final class DetachedProcess: @unchecked Sendable {
+public final class DetachedProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL. Same contract as ``InteractiveProcess``.
     public static let terminationGrace: TimeInterval = 2.0
 
     private let process: Process
     /// Reap-once latch. Was a `var` behind this type's own `NSLock`.
-    private let reapedBox = LockedBox(false)
+    private let reapedBox = LockedState(false)
 
     /// The spawned child's pid. Zero only if the spawn threw.
     public var processIdentifier: Int32 { process.processIdentifier }

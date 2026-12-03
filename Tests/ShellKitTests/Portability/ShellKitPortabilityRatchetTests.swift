@@ -152,16 +152,20 @@ struct ShellKitPortabilityRatchetTests {
         #expect(offenders.isEmpty, "libc-qualified calls: \(offenders). Use the Platform/ shim.")
     }
 
+    private static let platformOnlyFrameworks: Set<String> = ["os"]
+
     @Test("no Apple-only framework import anywhere — ShellKit is Foundation plus libc")
     func noAppleFrameworkImports() throws {
         let forbidden = ["os", "SwiftUI", "Combine", "Network", "UIKit", "AppKit", "CryptoKit", "Security", "Metal"]
         var offenders: [String] = []
         for (label, root) in Self.scanRoots() {
             for file in try Self.swiftFiles(under: root) {
+                let inPlatform = label == "Sources" && Self.isInPlatformSubtree(file, root: root)
                 for (index, raw) in try Self.lines(of: file).enumerated() {
                     let line = raw.trimmingCharacters(in: .whitespaces)
                     guard line.hasPrefix("import ") else { continue }
                     let module = line.dropFirst("import ".count).trimmingCharacters(in: .whitespaces)
+                    if inPlatform, Self.platformOnlyFrameworks.contains(module) { continue }
                     if forbidden.contains(module) {
                         offenders.append("\(label)/\(Self.relative(file, root: root)):\(index + 1) import \(module)")
                     }

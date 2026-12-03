@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 #if canImport(Darwin)
     import Darwin
@@ -312,12 +313,10 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         //
         // Guard against double-resume: terminationHandler can fire in a narrow
         // window even if proc.run() throws synchronously on some error paths.
-        // One `LockedBox` instead of a bespoke `@unchecked Sendable` class per
         // flag (review threads r4738026059 / r4738033569). The CAS still runs
         // under one acquisition — `withLock` is what makes "resume exactly
         // once" atomic with the flag recording it — and the justification now
-        // lives in `LockedBox` instead of being absent here.
-        let resumedBox = LockedBox(false)
+        let resumedBox = LockedState(false)
 
         // Timeout watchdog: fires concurrently with the wait continuation.
         // SIGTERM → 1s grace → SIGKILL. Cannot be ignored or caught.
@@ -330,7 +329,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         // happens-before the `await` provided. Nobody flagged this one; it is
         // the more dangerous of the two, because the pattern the operator's
         // rule names (`@unchecked` + a lock) at least HAD the discipline.
-        let timeoutFlag = LockedBox(false)
+        let timeoutFlag = LockedState(false)
 
         // H6 fix: drain pipes IN PARALLEL with the wait.
         // Reading pipes only after waitUntilExit() deadlocks when child
@@ -361,7 +360,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             // RESOLUTION, #21 x #25 (2026-11-30): `.set(true)` is #25's box API
             // (`.fired` is no longer a member, so #21's spelling would not
             // compile), and the ladder stays #21's SHARED async one.
-            timeoutFlag.set(true)
+            timeoutFlag.withLock { $0 = true }
             // The async ladder (operator decision D4): graceful request, grace
             // period, escalate — and it reports which happened. `Thread.sleep`
             // here would park a cooperative thread, so this is the `await`
@@ -398,7 +397,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 }
                 #if canImport(Glibc) || canImport(Musl)
                 Task.detached {
-                    while !resumedBox.current {
+                    while !resumedBox.withLock({ $0 }) {
                         if let status = proc.kernelReportedExitStatus {
                             resumedBox.claimOnce { continuation.resume(returning: status) }
                             return
@@ -431,7 +430,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         let duration = Date().timeIntervalSince(start)
 
         // Detect timeout: flag was set by the watchdog before process exited.
-        if timeoutFlag.current {
+        if timeoutFlag.withLock({ $0 }) {
             throw ShellError.timeout(args: args, limit: timeout)
         }
 
@@ -498,7 +497,6 @@ actor PipeDrain {
         // Both closures capture ONLY `Sendable` values — the continuation and
         // the caller's `@Sendable` sink. Capturing `self` here would make the
         // pump's synchronous callback reach an actor, which is the `Task { }`
-        // per chunk that reorders output; see `LockedBox`'s header.
         self.pump = PipePump(
             handle: handle,
             onChunk: { chunk in

@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import Testing
 
@@ -19,7 +20,7 @@ struct RunStreamingTests {
     /// after exit, this is not streaming.
     @Test("stdout chunks arrive before the process exits")
     func chunksArriveDuringTheRun() async throws {
-        let firstChunkAt = Mutex<Date?>(nil)
+        let firstChunkAt = LockedState<Date?>(nil)
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -41,7 +42,7 @@ struct RunStreamingTests {
     /// BOTH (live re-emit AND counts parsed from the whole output).
     @Test("the full output is still returned alongside the live chunks")
     func bufferIsStillReturned() async throws {
-        let streamed = Mutex(Data())
+        let streamed = LockedState(Data())
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -58,7 +59,7 @@ struct RunStreamingTests {
 
     @Test("stderr streams independently of stdout")
     func stderrStreamsToo() async throws {
-        let err = Mutex(Data())
+        let err = LockedState(Data())
         let exec = TimedShellExecutor()
 
         let result = try await exec.runStreaming(
@@ -88,18 +89,6 @@ struct RunStreamingTests {
         let result = try await exec.runStreaming(["sh", "-c", "echo plain"], timeout: 10)
         #expect(result.exitCode == 0)
         #expect(result.stdoutString == "plain")
-    }
-}
-
-/// Minimal lock box — the sinks fire on a dispatch source thread.
-private final class Mutex<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: Value
-    init(_ value: Value) { self.value = value }
-    func withLock<R>(_ body: (inout Value) -> R) -> R {
-        lock.lock()
-        defer { lock.unlock() }
-        return body(&value)
     }
 }
 
@@ -138,7 +127,7 @@ struct LegacyConformerTests {
     @Test("the default runStreaming delegates to run and never calls the sinks")
     func defaultStreamingDelegates() async throws {
         let exec: any ShellExecutorProtocol = LegacyConformer()
-        let sinkCalled = Mutex(false)
+        let sinkCalled = LockedState(false)
         let result = try await exec.runStreaming(
             ["true"], cwd: nil, env: nil, timeout: 1, stdin: nil,
             onStdout: { _ in sinkCalled.withLock { $0 = true } }, onStderr: nil)
