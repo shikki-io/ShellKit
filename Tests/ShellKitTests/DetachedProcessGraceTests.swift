@@ -7,7 +7,7 @@ struct DetachedProcessGraceTests {
 
     @Test("a child that ignores SIGTERM is SIGKILLed after the given grace, not the default")
     func customGraceIsHonoured() throws {
-        let child = try DetachedProcess(["/bin/sh", "-c", "trap '' TERM; sleep 30"])
+        let child = try DetachedProcess([HostPath.sh, "-c", "trap '' TERM; sleep 30"])
         Thread.sleep(forTimeInterval: 0.3)
         let started = Date()
         _ = child.terminate(grace: 0.5)

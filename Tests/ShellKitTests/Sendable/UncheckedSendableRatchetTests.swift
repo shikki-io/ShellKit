@@ -150,7 +150,7 @@ struct UncheckedSendableRatchetTests {
             }
             for case let url as URL in walker where url.pathExtension == "swift" {
                 let relative = url.standardizedFileURL.path
-                    .replacingOccurrences(of: root.standardizedFileURL.path + "/", with: "")
+                    .replacingOccurrences(of: root.standardizedFileURL.path + HostPath.root, with: "")
                 let text = try String(contentsOf: url, encoding: .utf8)
                 files.append(
                     SwiftFile(

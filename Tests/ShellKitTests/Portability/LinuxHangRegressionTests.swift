@@ -45,7 +45,7 @@ struct LinuxHangRegressionTests {
     @Test("a child that ignores SIGTERM is still killed, and terminate() returns")
     func sigtermIgnoringChildIsStillKilled() async throws {
         let proc = try InteractiveProcess(
-            executablePath: "/bin/sh",
+            executablePath: HostPath.sh,
             arguments: ["-c", #"trap "" TERM; while :; do sleep 0.2; done"#]
         )
         // The initialiser spawns; there is no separate launch step.
@@ -138,7 +138,7 @@ struct LinuxHangRegressionTests {
     @Test("every pipe end of a launched InteractiveProcess is close-on-exec")
     func launchedProcessPipeEndsAreCloseOnExec() async throws {
         let proc = try InteractiveProcess(
-            executablePath: "/bin/sh",
+            executablePath: HostPath.sh,
             arguments: ["-c", "while :; do sleep 0.2; done"]
         )
         defer { proc.terminate() }
