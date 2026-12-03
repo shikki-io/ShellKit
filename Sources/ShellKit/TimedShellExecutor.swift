@@ -298,6 +298,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 handle.closeFile()
                 handle.writeabilityHandler = nil
             }
+        } else {
+            proc.standardInput = FileHandle.nullDevice
         }
 
         // W1.3 fix: set terminationHandler BEFORE proc.run() so that child-exit
