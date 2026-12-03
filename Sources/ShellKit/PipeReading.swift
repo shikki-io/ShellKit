@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -173,7 +174,7 @@ struct WindowsPipeReader: @unchecked Sendable {
 /// the stored thread was for are now expressed without it:
 ///
 ///   * stopping — `Thread.cancel()` only ever set a flag the loop polled, so
-///     the loop polls ``LockedBox`` `stopRequested` instead; same semantics,
+///     the loop polls ``LockedState`` `stopRequested` instead; same semantics,
 ///     one 20 ms slice of latency, as before;
 ///   * "never wait for itself" — `stop(waiting:)` compared `Thread.current`
 ///     against the stored thread. It now compares `ObjectIdentifier`s, which
@@ -189,8 +190,8 @@ final class PipePump: Sendable {
     private let onEnd: @Sendable () -> Void
     #if canImport(Glibc) || canImport(Musl) || os(Windows)
     private let loop: @Sendable () -> Void
-    private let stopRequested = LockedBox(false)
-    private let readerThread = LockedBox<ObjectIdentifier?>(nil)
+    private let stopRequested = LockedState(false)
+    private let readerThread = LockedState<ObjectIdentifier?>(nil)
     private let exited = DispatchSemaphore(value: 0)
     #endif
 
@@ -206,7 +207,7 @@ final class PipePump: Sendable {
         let exited = self.exited
         let stopRequested = self.stopRequested
         self.loop = {
-            while !stopRequested.current {
+            while !stopRequested.withLock { $0 } {
                 let (chunk, endOfFile) = handle.readAvailable(waitingMilliseconds: 20)
                 if !chunk.isEmpty { onChunk(chunk) }
                 if endOfFile {
@@ -227,7 +228,7 @@ final class PipePump: Sendable {
                 exited.signal()
                 return
             }
-            while !stopRequested.current {
+            while !stopRequested.withLock { $0 } {
                 let (chunk, endOfFile) = reader.readAvailable()
                 if !chunk.isEmpty { onChunk(chunk) }
                 if endOfFile {
@@ -248,7 +249,7 @@ final class PipePump: Sendable {
         let thread = Thread(block: loop)
         // Recorded BEFORE the thread runs, so a `stop` issued from inside the
         // very first `onChunk` already recognises its own thread.
-        readerThread.set(ObjectIdentifier(thread))
+        readerThread.withLock { $0 = ObjectIdentifier(thread) }
         thread.start()
         #else
         let onChunk = self.onChunk
@@ -269,10 +270,10 @@ final class PipePump: Sendable {
     /// Safe to call from `onEnd`/`onChunk` themselves; it never waits for itself.
     func stop(waiting: Bool) {
         #if canImport(Glibc) || canImport(Musl) || os(Windows)
-        stopRequested.set(true)
+        stopRequested.withLock { $0 = true }
         // A pump that was never started has no thread and nothing to wait for:
         // `exited` would only ever time out.
-        guard let reader = readerThread.current else { return }
+        guard let reader = readerThread.withLock { $0 } else { return }
         if waiting, ObjectIdentifier(Thread.current) != reader {
             _ = exited.wait(timeout: .now() + 2)
         }
