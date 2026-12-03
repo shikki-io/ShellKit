@@ -99,3 +99,29 @@ test_file_patterns = ["**/ShellKitTests/Sendable/UncheckedSendableRatchetTests.s
 expected_test_min = 5
 timeout_seconds = 300
 description = "ShellKit — @unchecked Sendable ratchet (spec 610d808a): count <= baseline, named allowances, no second lock box, LockedBox checked-Sendable. Run: kagami test --scope ShellKitSendable --strict"
+
+# ShellKit 0.11.0 additions 1-3 — the deadline, the cancellation defect fix and
+# the stop button. Registered in the SAME change that adds the suites, because
+# the convention this file already records is that "a scope verdict is evidence
+# only once the named test is in the resolved population": `RunBlockingTests`,
+# `RunStreamingOnSpawnTests`, `TimedShellExecutorStdinTests`, `PipePumpEOFTests`
+# and `DetachedProcessGraceTests` are all in NO scope today, so the gate has
+# never run them. This entry declines to add a sixth.
+#
+# No `test_command` here, for the reason the ShellKitPortability scope records
+# below: an explicit one made kagami refuse to count ("Fix: add or update
+# count_pattern") because it can only tally output from a command it composed.
+[[scopes]]
+name = "ShellKitStop"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["RunCancellationTests", "ProcessStopRequestTests"]
+test_file_patterns = [
+    "**/ShellKitTests/RunCancellationTests.swift",
+    "**/ShellKitTests/ProcessStopRequestTests.swift",
+]
+# 12 = the measured count, 4 + 8, not a floor chosen to fit.
+expected_test_min = 12
+timeout_seconds = 600
+description = "ShellKit — the cancellation defect (a cancelled run kills its child, asserted on the pid) and ProcessStopRequest (early stop mid-stream, honest outcome, stop-before-spawn, idempotence). Run: kagami test --scope ShellKitStop --strict"
