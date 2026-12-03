@@ -3,6 +3,24 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.8.0 — 2026-12-03
+
+MINOR: a behaviour change in one parameter's meaning, no API change.
+
+**`TimedShellExecutor`: `stdin: nil` now gives the child `/dev/null`** instead of the
+caller's own stdin. Inheriting fd 0 handed the child a terminal, a launchd socket or a
+pipe that never closes; a child that reads stdin to EOF before it answers (`claude -p`)
+then waited until the deadline killed it. Measured: 5 s with `/dev/null`, a timeout
+with an inherited open stdin. This is what killed every `shi pickup` verdict at its
+45 s budget. `DetachedProcess` already did this; the two now agree. (#27)
+
+**Compatibility:** a caller that relied on `nil` to forward an interactive terminal
+must use `InteractiveProcess`. No fleet caller does: the 196 `stdin: nil` call sites
+across 10 repos were checked, none expects input.
+
+Evidence: `TimedShellExecutorStdinTests` fails on 0.7.0 and passes 3/3 here; full
+suite XCTest 39/39, Swift Testing 33/33 at the merged head.
+
 ## 0.7.0 — 2026-11-30
 
 MINOR, by operator ruling: *"We just change minor and we gonna fix the delta on
