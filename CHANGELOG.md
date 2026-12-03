@@ -20,7 +20,6 @@ ShellKit's sources; it is proven to refuse a planted `NSLock`.
 **Compatibility:** consumers now resolve CoreKit ≥ 0.18.0 transitively. `LockedBox`
 was internal, so no consumer code changes.
 
-Evidence: XCTest 39/39, Swift Testing 38/38 at the merged head.
 
 ## 0.8.0 — 2026-12-03
 
@@ -37,8 +36,6 @@ with an inherited open stdin. This is what killed every `shi pickup` verdict at 
 must use `InteractiveProcess`. No fleet caller does: the 196 `stdin: nil` call sites
 across 10 repos were checked, none expects input.
 
-Evidence: `TimedShellExecutorStdinTests` fails on 0.7.0 and passes 3/3 here; full
-suite XCTest 39/39, Swift Testing 33/33 at the merged head.
 
 ## 0.7.0 — 2026-11-30
 
