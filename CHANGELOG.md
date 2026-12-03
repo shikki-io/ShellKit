@@ -3,6 +3,28 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.10.0 — 2026-12-03
+
+MINOR: additive API, one bug fix, no breaking change.
+
+**`runStreaming(…, onSpawn:)`** reports the child's pid once, after launch and before
+the wait. The default `nil` keeps every existing caller source-compatible. (#30, #23 gap 1)
+
+**`TimedShellExecutor.runBlocking`** is the synchronous bridge, on the same spawn core
+as `runStreaming`: drain, deadline, SIGTERM→SIGKILL, `/dev/null` stdin, `onSpawn`. It is
+`@available(*, noasync)`, so calling it from an `async` context does not compile. (#30, #23 gap 2)
+
+**`DetachedProcess.terminate(grace:)`**: the SIGTERM→SIGKILL grace is a parameter.
+The default stays `terminationGrace` (2 s). (#30)
+
+**Fix — `PipePump` spun at EOF on macOS.** The readability handler was never cleared at
+end of file, so Foundation kept firing it on the closed pipe: a busy loop (~900 % CPU in
+a live sample) that also repeated `onEnd()`. It is now cleared at EOF, and `onEnd` fires
+once. (#30)
+
+**Tooling:** swift-lint-fleet-template v0.2.0 (config + hooks). (#31)
+
+
 ## 0.9.0 — 2026-12-03
 
 MINOR: one new dependency, no public API change.
