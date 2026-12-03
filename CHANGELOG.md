@@ -3,6 +3,24 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.9.0 — 2026-12-03
+
+MINOR: one new dependency, no public API change.
+
+**The lock primitive is CoreKit's `LockedState`.** The ShellKit library now depends
+on CoreKit (from 0.18.0); before, CoreKit was a test-only dependency. ShellKit's own
+`LockedBox` and `PlatformLock` are deleted; every guarded value is a CoreKit
+`LockedState`, and the run-once latch is an extension on it. CoreKit depends only on
+swift-crypto and swift-log, so the graph stays acyclic. (#28, spec 610d808a W4)
+
+A ratchet now forbids declaring a lock type, or using a raw lock primitive (`NSLock`,
+`os_unfair_lock`, `OSAllocatedUnfairLock`, `pthread_mutex_t`, `Mutex<`), anywhere in
+ShellKit's sources; it is proven to refuse a planted `NSLock`.
+
+**Compatibility:** consumers now resolve CoreKit ≥ 0.18.0 transitively. `LockedBox`
+was internal, so no consumer code changes.
+
+
 ## 0.8.0 — 2026-12-03
 
 MINOR: a behaviour change in one parameter's meaning, no API change.
@@ -18,8 +36,6 @@ with an inherited open stdin. This is what killed every `shi pickup` verdict at 
 must use `InteractiveProcess`. No fleet caller does: the 196 `stdin: nil` call sites
 across 10 repos were checked, none expects input.
 
-Evidence: `TimedShellExecutorStdinTests` fails on 0.7.0 and passes 3/3 here; full
-suite XCTest 39/39, Swift Testing 33/33 at the merged head.
 
 ## 0.7.0 — 2026-11-30
 
