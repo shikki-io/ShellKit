@@ -42,7 +42,7 @@ public struct TerminalRunResult: Sendable, Equatable {
     ///
     /// May be FEWER than asked for, and the difference is reported rather than
     /// swallowed: a signal this platform cannot ignore cannot be forwarded
-    /// either (see ``SignalForwarder``), so it gets no source and does not
+    /// either (see `SignalForwarder`), so it gets no source and does not
     /// appear here. On Windows that is every signal and this is empty — which a
     /// caller can act on, instead of believing Ctrl-C will reach the child.
     public let forwardedSignals: [Int32]
