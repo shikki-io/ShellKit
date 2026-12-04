@@ -193,3 +193,34 @@ test_file_patterns = ["**/ShellKitTests/TerminalProcessTests.swift"]
 expected_test_min = 14
 timeout_seconds = 600
 description = "ShellKit — TerminalProcess: exit-code fidelity, `.inherited` changes nothing, a given descriptor is never an undrained pipe (200 KiB), deadline, cancellation, stop, and SIGWINCH forwarding with the previous disposition restored. Run: kagami test --scope ShellKitTerminal --strict"
+
+# ShellKit's consumer documentation — the DocC catalog's examples and the gate
+# that keeps them true.
+#
+# TWO suites, and the second is the point. `DocumentationSnippetTests` compiles
+# and RUNS every example in `Sources/ShellKit/ShellKit.docc`, so none of them
+# can be a lie about the API. That alone would still allow the catalog's own
+# copy of the code to drift from the compiled copy, which is how a doc ends up
+# showing an argument label that no longer exists while every gate reports
+# green — so `DocumentationFenceRatchetTests` reads the markdown and fails if
+# any fenced `swift` block is neither verbatim-compiled nor a labelled
+# `// Before` illustration.
+#
+# Registered in the same commit that adds the suites, because 0.11.0 had to pay
+# off six suites that shipped with no gate at all (see the ShellKit and
+# ShellKitPortability scopes above). The set of floors sums to the suite; that
+# identity is worth re-checking whenever a suite is added.
+[[scopes]]
+name = "ShellKitDocs"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["DocumentationSnippetTests", "DocumentationFenceRatchetTests"]
+test_file_patterns = [
+    "**/ShellKitTests/DocumentationSnippetTests.swift",
+    "**/ShellKitTests/DocumentationFenceRatchetTests.swift",
+]
+# 9 runnable examples + 3 ratchet tests. Measured counts, not a chosen floor.
+expected_test_min = 12
+timeout_seconds = 600
+description = "ShellKit — the DocC catalog: every documented example compiles and runs, and the catalog's fences match the compiled snippets. Run: kagami test --scope ShellKitDocs --strict"

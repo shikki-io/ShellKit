@@ -151,7 +151,7 @@ public enum ExecutableResolver {
 /// - teardown is one function: close stdin, SIGTERM, grace, SIGKILL, and
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
-///   ``Process/forceKill()``.
+///   `Process.forceKill()`.
 /// ## (review thread r4738026059)
 ///
 /// The operator asked the same question here as on `PipeDrain`, and the answer
