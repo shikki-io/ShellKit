@@ -57,8 +57,9 @@ public protocol ShellExecutorProtocol: Sendable {
     ///              SIGKILLed after the grace period if it does not exit.
     ///   - stdin: Optional data to pipe into the process's stdin.
     /// - Returns: ``ShellCommandResult`` on success (any exit code, including non-zero).
-    /// - Throws: ``ShellError.timeout`` if the process exceeds `timeout`.
-    ///           ``ShellError.launchFailed`` if `posix_spawn` fails.
+    /// - Throws: ``ShellError/timeout(args:limit:)`` if the process exceeds
+    ///           `timeout`; ``ShellError/launchFailed(args:underlying:)`` if
+    ///           `posix_spawn` fails.
     func run(
         _ args: [String],
         cwd: String?,
@@ -76,7 +77,7 @@ public protocol ShellExecutorProtocol: Sendable {
     ///
     /// Sinks are called on a dispatch source thread and MUST be cheap: a slow
     /// sink stalls the drain and re-introduces the pipe-deadlock class.
-    func runStreaming(
+    func runStreaming( // swiftlint:disable:this function_parameter_count
         _ args: [String],
         cwd: String?,
         env: [String: String]?,
