@@ -173,7 +173,7 @@ public final class DetachedProcess: Sendable {
         }
     }
 
-    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill()`` names
+    /// SIGTERM, a grace period, then SIGKILL — `Process.forceKill()` names
     /// what each platform spells differently. Idempotent: a second call on an
     /// exited child does nothing.
     /// - Returns: what actually happened — `.alreadyExited`, `.graceful`, or
