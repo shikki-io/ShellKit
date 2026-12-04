@@ -11,6 +11,19 @@
 # agent the pipeline stays pending instead of running on a Linux or macOS agent
 # and failing for the wrong reason. Registering such an agent is the whole of
 # what this file is waiting for.
+#
+# DORMANT IS NOT THE SAME AS HARMLESS, and this file proved it. Every ShellKit
+# pipeline — #2 through #11 on ci.obyw.one — was REJECTED BY THE LINTER before
+# any step ran, with `Invalid or missing image` on `steps.windows-build` and
+# `steps.windows-test`. Woodpecker lints the whole CONFIG SET, so one invalid
+# workflow takes the valid ones down with it: `linux-build` and `musl-cross`
+# never ran either. A gate that cannot run is worse than no gate, because the
+# repository still looks gated — and the Linux break that #36's lane found
+# (ShellKit had not compiled for Linux since #30) is exactly what the silenced
+# `linux-build` would have caught.
+#
+# So every step here now carries an `image`, and the next section says what
+# that word means on this backend, because it does NOT mean a container.
 
 when:
   event: [pull_request, push, manual]  # manual = the "run pipeline" button
@@ -21,15 +34,38 @@ when:
 labels:
   platform: windows/amd64
 
-# No `image:` — this targets an agent on the LOCAL backend with a Swift
-# toolchain for Windows on PATH. That is deliberate: the Swift project does
-# publish Windows container images, but naming a tag here that nobody has
-# pulled would be a guess, and a wrong tag fails as "image not found" long
-# before it tells us anything about this package. Whoever registers the agent
-# chooses: keep the local backend, or add the `image:` their registry actually
-# carries.
+# `image` ON THE LOCAL BACKEND NAMES THE SHELL, NOT A CONTAINER. That is the
+# fact that makes this fixable without inventing a container tag, and it is
+# documented: "the `image` entry is used to specify the shell, such as Bash or
+# Fish, that is used to run the commands" (Woodpecker 3.21.x, workflow syntax
+# and the local-backend page). The shell is resolved by NAME FROM `PATH`, and
+# an agent can point it elsewhere with `WOODPECKER_SHELL_PATH_powershell`.
+#
+# The previous version of this file omitted `image` on purpose, reasoning that
+# a local-backend step needs no container. The reasoning was right and the
+# conclusion was wrong: the field is still required at LINT time, so omitting
+# it did not describe a local-backend step, it invalidated the file. The
+# sibling `musl-cross.yml` had this right all along — it runs on the macOS
+# agent's local backend and still says `image: bash`.
+#
+# WHY `powershell`, STATED AS A CHOICE RATHER THAN A FACT. Windows PowerShell
+# ships on every Windows install and is on `PATH`, whereas `bash` arrives only
+# with Git for Windows or WSL — and swift.org's own Windows instructions drive
+# the toolchain from PowerShell, which is where `swift build` finds the Visual
+# Studio environment it needs. It is UNVERIFIED: the Woodpecker docs name only
+# `bash`, `fish` and the C# runners as shell values, no Windows shell at all,
+# and nothing here has ever executed. Whoever registers the agent owns the
+# decision, and has three ways to take it:
+#   * keep the local backend and leave this as-is, if `powershell` resolves;
+#   * keep the local backend and set `WOODPECKER_SHELL_PATH_powershell`, or
+#     change these two values to whatever shell that machine has;
+#   * move to a container backend and replace both values with a Windows Swift
+#     image their registry actually carries.
+# All three are a one-line edit. None of them is a reason to leave the config
+# set unlintable in the meantime.
 steps:
   windows-build:
+    image: powershell
     commands:
       - swift --version
       - swift build
@@ -41,5 +77,6 @@ steps:
   # Direct SwiftPM on purpose, same reason as the Linux gate: the macOS test
   # runner the package uses locally (kagami) does not run here.
   windows-test:
+    image: powershell
     commands:
       - swift test

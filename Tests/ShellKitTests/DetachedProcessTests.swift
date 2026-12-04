@@ -72,31 +72,39 @@ final class DetachedProcessTests: XCTestCase {
     /// ACCEPTANCE for the scratch-directory change: cleanup is asserted by a
     /// test, not promised by a comment.
     ///
-    /// It drives the REAL `scratch(_:)` and the REAL `removeScratchDirs()` on a
-    /// second instance of this suite, so what it proves is the path every other
-    /// test takes rather than a re-implementation of it. Delete the
-    /// `removeScratchDir` call from `removeScratchDirs()` and this test fails on
-    /// the last assertion; replace `TestScratch` with a loose `/tmp` path and it
-    /// fails on `isInsideSandbox`.
+    /// It drives the REAL `scratch(_:)` and the REAL `removeScratchDirs()`, so
+    /// what it proves is the path every other test takes rather than a
+    /// re-implementation of it. Delete the `removeScratchDir` call from
+    /// `removeScratchDirs()` and this test fails on the last assertion; replace
+    /// `TestScratch` with a loose `/tmp` path and it fails on `isInsideSandbox`.
+    ///
+    /// It runs on `self`, and that is not a compromise — XCTest constructs a
+    /// FRESH test-case instance for every test method, so `createdDirs` is
+    /// already empty here and `self` IS the second instance this test used to
+    /// build by hand. The explicit `DetachedProcessTests()` it replaces was also
+    /// Darwin-only: swift-corelibs-xctest declares `XCTestCase.init(name:testClosure:)`
+    /// and NO no-argument initialiser, so that one line failed to compile the
+    /// whole test target on Linux. Calling `removeScratchDirs()` here and again
+    /// from `tearDownWithError()` is safe: it clears its own record, so the
+    /// second call has nothing left to do.
     func testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown() throws {
-        let probe = DetachedProcessTests()
-        let file = try probe.scratch("probe.log")
+        let file = try scratch("probe.log")
         let dir = file.deletingLastPathComponent()
 
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: dir.path),
             "makeScratchDir must create the directory it returns")
         XCTAssertTrue(
-            probe.scratchSpace.isInsideSandbox(dir),
+            scratchSpace.isInsideSandbox(dir),
             "a scratch dir must live in CoreKitTestSupport's sandbox, not loose in the temp dir: \(dir.path)")
-        XCTAssertEqual(probe.createdDirs, [dir], "the directory must be recorded for teardown")
+        XCTAssertEqual(createdDirs, [dir], "the directory must be recorded for teardown")
 
-        try probe.removeScratchDirs()
+        try removeScratchDirs()
 
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: dir.path),
             "teardown must REMOVE the scratch dir — this is the leak this suite had: \(dir.path)")
-        XCTAssertTrue(probe.createdDirs.isEmpty, "the record must be cleared with the directories")
+        XCTAssertTrue(createdDirs.isEmpty, "the record must be cleared with the directories")
     }
 
     // MARK: - 1. The pid is available, which is the whole point
