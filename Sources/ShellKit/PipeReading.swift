@@ -218,7 +218,8 @@ final class PipePump: Sendable {
     func start() {
         #if canImport(Glibc) || canImport(Musl) || os(Windows)
         let thread = Thread(block: loop)
-        readerThread.withLock { $0 = ObjectIdentifier(thread) }
+        let identifier = ObjectIdentifier(thread)
+        readerThread.withLock { $0 = identifier }
         thread.start()
         #else
         let onChunk = self.onChunk

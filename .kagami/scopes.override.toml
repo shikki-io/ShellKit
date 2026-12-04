@@ -11,12 +11,37 @@ test_target_name = "ShellKitTests"
 # so the five tests that prove the continuation rewrite cannot double-resume
 # or hang were measured by nothing. A scope verdict is evidence only once the
 # named test is in the resolved population.
-type_patterns = ["TimedShellExecutorTests", "PipeDrainCancellationTests"]
+#
+# 0.11.0: FOUR MORE of this subject's suites were found in no scope at all —
+# they shipped in 0.10.0 with no gate, so this release owns the debt.
+#   · RunBlockingTests (5)             — TimedShellExecutor.runBlocking
+#   · RunStreamingOnSpawnTests (3)     — onSpawn, shipped by #30
+#   · TimedShellExecutorStdinTests (3) — nil stdin is /dev/null, shipped by #27
+#   · PipePumpEOFTests (1)             — PipePump's EOF, the drain's ingress
+# Each is TimedShellExecutor's own subject, which is why they come here rather
+# than into a scope of their own — the same judgement that placed
+# PipeDrainCancellationTests above, and the shape kagami expects: a scope is a
+# SUBJECT, not a bag of leftovers.
+# ON ONE LINE, and it has to stay that way: `scripts/kagami-floors.sh` — the
+# Linux gate's floor enforcer — parses `type_patterns` with a line-oriented awk
+# rule. Split across lines, it parsed to EMPTY and the scope was reported
+# "SKIPPED: no type_patterns", so THIS scope's floor of 35 stopped being
+# enforced on Linux while looking tightened. The script now joins a multi-line
+# array and reds on a floor it cannot enforce, so the trap is disarmed at both
+# ends — but one line is still the convention every sibling here follows.
+type_patterns = ["TimedShellExecutorTests", "PipeDrainCancellationTests", "RunBlockingTests", "RunStreamingOnSpawnTests", "TimedShellExecutorStdinTests", "PipePumpEOFTests"]
 test_file_patterns = [
     "**/ShellKitTests/TimedShellExecutorTests.swift",
     "**/ShellKitTests/PipeDrainCancellationTests.swift",
+    "**/ShellKitTests/RunBlockingTests.swift",
+    "**/ShellKitTests/RunStreamingOnSpawnTests.swift",
+    "**/ShellKitTests/TimedShellExecutorStdinTests.swift",
+    "**/ShellKitTests/PipePumpEOFTests.swift",
 ]
-expected_test_min = 12
+# 12 -> 35, raised because the POPULATION grew, never to make a run fit: the
+# old floor of 12 sat under an actual 23 (18 + 5). 35 = 18 + 5 + 5 + 3 + 3 + 1,
+# and it is the number a --strict run measures, not an estimate.
+expected_test_min = 35
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor: pipe/deadlock, timeout, concurrency cap, exit codes, and the launch plan (absolute executable execs directly so DYLD_* survive)."
 
@@ -30,12 +55,19 @@ name = "ShellKitDetached"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
-type_patterns = ["DetachedProcessTests", "DetachedProcess", "DetachedOutput"]
-test_file_patterns = ["**/ShellKitTests/DetachedProcessTests.swift"]
+type_patterns = ["DetachedProcessTests", "DetachedProcessGraceTests", "DetachedProcess", "DetachedOutput"]
+test_file_patterns = [
+    "**/ShellKitTests/DetachedProcessTests.swift",
+    "**/ShellKitTests/DetachedProcessGraceTests.swift",
+]
 # 8 -> 9 on 2026-11-30: raised because a test was ADDED
 # (`testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown`, the acceptance for
 # the scratch-dir change), never to make a run fit an existing floor.
-expected_test_min = 9
+# 9 -> 11 on 2026-12-03: `DetachedProcessGraceTests` (2) was in no scope — the
+# two tests proving `terminate(grace:)` honours the grace it is GIVEN, rather
+# than the 2 s default, were measured by nothing. Population grew; floor
+# follows.
+expected_test_min = 11
 timeout_seconds = 600
 description = "ShellKit — DetachedProcess: pid for the reaper, chatty child never blocks, output to file or /dev/null, exit code, no shell re-parse, idempotent terminate. Run: kagami test --scope ShellKitDetached --strict"
 
@@ -75,15 +107,30 @@ description = "ShellKit — TimedShellExecutor.runStreaming: live chunks, indepe
 # ("Fix: add or update count_pattern"): it can only tally output from a command
 # it composed itself. The sibling scopes all let it derive the filter from
 # `type_patterns`, so this one does too.
-description = "ShellKit — portability ratchet (Apple-capability conditions, musl gates, libc qualifiers in Sources and Tests) plus the Linux hang regressions. Run: kagami test --scope ShellKitPortability"
-expected_test_min = 16
+description = "ShellKit — portability ratchet (Apple-capability conditions, musl gates, libc qualifiers in Sources and Tests), the Linux hang regressions, the stop-outcome seam, and PlatformPaths/HostPath. Run: kagami test --scope ShellKitPortability"
+# 16 -> 24 on 2026-12-03. `PlatformPathsTests` (8) was in NO RUNNABLE SCOPE:
+# it appears in `.kagami/scopes.toml`, but that file is the auto-discover CACHE
+# and this override file SUPERSEDES it — `kagami test --scopes` lists only the
+# eight scopes declared here, so the catch-all `ShellKitTests` scope is not
+# among them and nothing ran those eight tests.
+#
+# Found by arithmetic rather than by looking: the eight scopes summed to 108
+# while the full suite reports 116, and the missing 8 were exactly this file.
+# A scope set that does not add up to the suite is the same defect class as a
+# scope that produces no row — it reports success over a hole.
+#
+# Here rather than in ShellKitInteractive (where the `PlatformPaths` enum
+# happens to live) because the SUBJECT is platform path spelling: separators,
+# what counts as absolute on Windows, PATHEXT, and HostPath's composed
+# absolutes. That is this scope's question.
+expected_test_min = 24
 language = "swift"
 name = "ShellKitPortability"
 package_path = "."
-test_file_patterns = ["**/ShellKitTests/Portability/ShellKitPortabilityRatchetTests.swift", "**/ShellKitTests/Portability/LinuxHangRegressionTests.swift", "**/ShellKitTests/Portability/ProcessStopOutcomeTests.swift"]
+test_file_patterns = ["**/ShellKitTests/Portability/ShellKitPortabilityRatchetTests.swift", "**/ShellKitTests/Portability/LinuxHangRegressionTests.swift", "**/ShellKitTests/Portability/ProcessStopOutcomeTests.swift", "**/ShellKitTests/PlatformPathsTests.swift"]
 test_target_name = "ShellKitTests"
 timeout_seconds = 300
-type_patterns = ["ShellKitPortabilityRatchetTests", "LinuxHangRegressionTests", "ProcessStopOutcomeTests"]
+type_patterns = ["ShellKitPortabilityRatchetTests", "LinuxHangRegressionTests", "ProcessStopOutcomeTests", "PlatformPathsTests"]
 
 # Spec 610d808a W4 — `@unchecked Sendable` is shrink-only. The ratchet that
 # keeps ShellKit's count at its measured baseline, names every survivor with
@@ -99,3 +146,50 @@ test_file_patterns = ["**/ShellKitTests/Sendable/UncheckedSendableRatchetTests.s
 expected_test_min = 5
 timeout_seconds = 300
 description = "ShellKit — @unchecked Sendable ratchet (spec 610d808a): count <= baseline, named allowances, no second lock box, LockedBox checked-Sendable. Run: kagami test --scope ShellKitSendable --strict"
+
+# ShellKit 0.11.0 additions 1-3 — the deadline, the cancellation defect fix and
+# the stop button. Registered in the SAME change that adds the suites, because
+# the convention this file already records is that "a scope verdict is evidence
+# only once the named test is in the resolved population": `RunBlockingTests`,
+# `RunStreamingOnSpawnTests`, `TimedShellExecutorStdinTests`, `PipePumpEOFTests`
+# and `DetachedProcessGraceTests` are all in NO scope today, so the gate has
+# never run them. This entry declines to add a sixth.
+#
+# No `test_command` here, for the reason the ShellKitPortability scope records
+# below: an explicit one made kagami refuse to count ("Fix: add or update
+# count_pattern") because it can only tally output from a command it composed.
+[[scopes]]
+name = "ShellKitStop"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["RunCancellationTests", "ProcessStopRequestTests"]
+test_file_patterns = [
+    "**/ShellKitTests/RunCancellationTests.swift",
+    "**/ShellKitTests/ProcessStopRequestTests.swift",
+]
+# 12 = the measured count, 4 + 8, not a floor chosen to fit.
+expected_test_min = 12
+timeout_seconds = 600
+description = "ShellKit — the cancellation defect (a cancelled run kills its child, asserted on the pid) and ProcessStopRequest (early stop mid-stream, honest outcome, stop-before-spawn, idempotence). Run: kagami test --scope ShellKitStop --strict"
+
+# ShellKit 0.11.0 addition 4 — TerminalProcess. Its own scope because it is its
+# own subject: the ONE run shape that inherits the caller's fd 0/1/2, where
+# every sibling hands the child a pipe or the null device.
+#
+# Two of its tests take over a PROCESS-WIDE signal disposition, so the suite is
+# `.serialized` in Swift Testing and uses SIGWINCH only — ignoring SIGTERM here
+# would be inherited by children of any concurrently running suite and would
+# flake `ShellKitStop`'s graceful-stop test. Worth knowing before anyone adds a
+# test here that forwards a lethal signal.
+[[scopes]]
+name = "ShellKitTerminal"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["TerminalProcessTests"]
+test_file_patterns = ["**/ShellKitTests/TerminalProcessTests.swift"]
+# 14 = the measured count, not a floor chosen to fit.
+expected_test_min = 14
+timeout_seconds = 600
+description = "ShellKit — TerminalProcess: exit-code fidelity, `.inherited` changes nothing, a given descriptor is never an undrained pipe (200 KiB), deadline, cancellation, stop, and SIGWINCH forwarding with the previous disposition restored. Run: kagami test --scope ShellKitTerminal --strict"

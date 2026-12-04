@@ -6,8 +6,8 @@
 #
 # `.woodpecker/linux-build.yml` ran a bare `swift build` + `swift test`. That
 # proves the suite PASSES, but it proves nothing about the registry's claims:
-# the four scopes declare expected_test_min floors of 12/8/7/8, and a bare
-# `swift test` is green whether 35 tests ran or 3 did. A test silently dropped
+# the registry's scopes declare expected_test_min floors — eight of them as of
+# 0.11.0 — and a bare `swift test` is green whether 35 tests ran or 3 did. A test silently dropped
 # out of discovery — a renamed @Suite, a file moved out of the target, a filter
 # that stops matching — is exactly the failure a floor catches, and on Linux
 # nothing was watching for it.
@@ -34,9 +34,26 @@ SCOPES="$(awk '
   /^name *=/                  { gsub(/^name *= *"|"$/, ""); name=$0; next }
   /^expected_test_min *=/     { gsub(/[^0-9]/, ""); floor=$0; next }
   /^type_patterns *=/         { line=$0
-                                gsub(/^type_patterns *= *\[|\]$/, "", line)
-                                gsub(/"/, "", line); gsub(/ *, */, "|", line)
-                                gsub(/^ +| +$/, "", line); pats=line; next }
+                                sub(/^type_patterns *= */, "", line)
+                                # Join a MULTI-LINE array before parsing it. The
+                                # single-line rule this replaces returned an
+                                # EMPTY pattern list for a split array, and an
+                                # empty list used to mean SKIPPED, so splitting
+                                # one array silently switched off the floor of
+                                # whichever scope it belonged to. Measured on
+                                # 2026-12-04, when the six patterns of the
+                                # ShellKit scope were reformatted and its floor
+                                # of 35 quietly stopped being enforced.
+                                # NOTE: no apostrophes in here. This awk program
+                                # is a single-quoted shell string, so one
+                                # apostrophe ends it and the script dies with
+                                # "SCOPES: unbound variable".
+                                while (line !~ /\]/) { if ((getline nxt) <= 0) break; line = line nxt }
+                                sub(/^\[/, "", line); sub(/\].*$/, "", line)
+                                gsub(/"/, "", line); gsub(/[ \t]/, "", line)
+                                gsub(/,+/, "|", line)
+                                sub(/^\|+/, "", line); sub(/\|+$/, "", line)
+                                pats=line; next }
   END                         { if (name != "") print name "\t" floor "\t" pats }
 ' "$REGISTRY")"
 
@@ -47,8 +64,20 @@ printf '%-22s %-6s %-6s %s\n' SCOPE FLOOR RAN VERDICT
 
 while IFS=$'\t' read -r NAME FLOOR PATS; do
   [ -n "$NAME" ] || continue
-  if [ -z "$FLOOR" ] || [ -z "$PATS" ]; then
-    printf '%-22s %-6s %-6s %s\n' "$NAME" "${FLOOR:--}" "-" "SKIPPED: no floor or no type_patterns"
+  # A floor that cannot be enforced is RED, never skipped.
+  #
+  # This used to `continue` for either missing field, which made a PARSE failure
+  # indistinguishable from a scope that declares no floor — and the quiet path
+  # won: reformatting one array turned a floor of 35 into a skipped line nobody
+  # read. A registry that declares a floor and a gate that cannot apply it must
+  # disagree loudly.
+  if [ -n "$FLOOR" ] && [ -z "$PATS" ]; then
+    printf '%-22s %-6s %-6s %s\n' "$NAME" "$FLOOR" "-" "RED: declares a floor but no type_patterns could be parsed"
+    FAILED=1
+    continue
+  fi
+  if [ -z "$FLOOR" ]; then
+    printf '%-22s %-6s %-6s %s\n' "$NAME" "-" "-" "SKIPPED: scope declares no floor"
     continue
   fi
 
