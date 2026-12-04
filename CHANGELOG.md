@@ -3,6 +3,22 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.11.0 — 2026-12-04
+
+MINOR: additive API, one bug fix, no breaking change.
+
+**`ShellDeadline`**: `.after(TimeInterval)` or `.unbounded`. A run can now have no deadline, for a child that legitimately runs as long as it needs to (an agent, a server, an interactive tool). (#34)
+
+**`ProcessStopRequest`**: stop a running child early, from any thread, with the same SIGTERM→SIGKILL grace as a deadline. `outcome` reports how it ended. (#34)
+
+**`TerminalProcess.run` / `runBlocking`**: the one deliberate inheritance. The child gets the terminal itself (stdin, stdout, stderr), and the terminal signals (`TerminalSignal.terminalDefaults`: INT, TERM, HUP, QUIT, WINCH) are forwarded to it. `TerminalRunResult.forwardedSignals` says what was actually forwarded; it is empty on Windows. (#34)
+
+**Fix — cancelling a run did not stop its child.** The task-cancellation handler was empty, so a cancelled `run` returned while the child kept running. Cancellation now terminates the child with the SIGTERM→SIGKILL ladder. (#34)
+
+**Fix — ShellKit did not compile for Linux since 0.10.0.** `PipePump.start()` captured a non-`Sendable` `Thread` in a `@Sendable` closure. (#34)
+
+**Internal:** one wait core (`launchAndAwaitExit`) serves the captured, streaming, blocking and terminal paths, and the launch arguments travel as one `ChildSpec`. Every ShellKit suite now belongs to a kagami scope. (#34)
+
 ## 0.10.0 — 2026-12-03
 
 MINOR: additive API, one bug fix, no breaking change.
