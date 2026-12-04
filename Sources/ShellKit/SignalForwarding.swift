@@ -8,6 +8,25 @@
 //
 
 import CoreKit
+
+// @preconcurrency, and ONLY because of a platform annotation gap — measured,
+// not guessed. `DispatchSourceSignal` is `Sendable` on Darwin, where the
+// overlay annotates it, and is NOT on corelibs-libdispatch. So storing the
+// sources in a `LockedState` compiles here and fails for Linux with
+//
+//     error: type 'any DispatchSourceSignal' does not conform to 'Sendable'
+//
+// Found by the musl cross-build (`.woodpecker/musl-cross.yml`), which is the
+// gate that exists for exactly this: a macOS build cannot see it.
+//
+// This is a MISSING ANNOTATION, not a real data race. A dispatch source is a
+// thread-safe object and `cancel()` is documented as callable from any thread
+// — which is why Darwin marks it `Sendable` at all. The alternatives were
+// worse: `@unchecked Sendable` is what `UncheckedSendableRatchetTests` exists
+// to keep at its baseline, and `nonisolated(unsafe)` has no precedent in this
+// package. Narrow by construction: Dispatch is imported here and nowhere else
+// in ShellKit, so the relaxation cannot reach another file.
+@preconcurrency import Dispatch
 import Foundation
 
 /// Forwards the signals this process receives to a child that owns the terminal.
