@@ -22,14 +22,14 @@ test_target_name = "ShellKitTests"
 # than into a scope of their own — the same judgement that placed
 # PipeDrainCancellationTests above, and the shape kagami expects: a scope is a
 # SUBJECT, not a bag of leftovers.
-type_patterns = [
-    "TimedShellExecutorTests",
-    "PipeDrainCancellationTests",
-    "RunBlockingTests",
-    "RunStreamingOnSpawnTests",
-    "TimedShellExecutorStdinTests",
-    "PipePumpEOFTests",
-]
+# ON ONE LINE, and it has to stay that way: `scripts/kagami-floors.sh` — the
+# Linux gate's floor enforcer — parses `type_patterns` with a line-oriented awk
+# rule. Split across lines, it parsed to EMPTY and the scope was reported
+# "SKIPPED: no type_patterns", so THIS scope's floor of 35 stopped being
+# enforced on Linux while looking tightened. The script now joins a multi-line
+# array and reds on a floor it cannot enforce, so the trap is disarmed at both
+# ends — but one line is still the convention every sibling here follows.
+type_patterns = ["TimedShellExecutorTests", "PipeDrainCancellationTests", "RunBlockingTests", "RunStreamingOnSpawnTests", "TimedShellExecutorStdinTests", "PipePumpEOFTests"]
 test_file_patterns = [
     "**/ShellKitTests/TimedShellExecutorTests.swift",
     "**/ShellKitTests/PipeDrainCancellationTests.swift",
