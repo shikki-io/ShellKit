@@ -53,9 +53,12 @@ struct TrackedShellExecutorTests {
         let tracker = RecordingTracker()
         let executor = TrackedShellExecutor(tracker: tracker)
 
-        await #expect(throws: ShellError.timeout) {
+        await #expect {
             _ = try await executor.run(
                 [HostPath.sleep, "30"], cwd: nil, env: nil, timeout: 1, stdin: nil)
+        } throws: { error in
+            if case ShellError.timeout = error { return true }
+            return false
         }
 
         #expect(await tracker.events == ["register", "unregister"])
