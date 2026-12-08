@@ -1,0 +1,288 @@
+# Choosing a process API
+
+Six ways to run a child, two options that modify any of them, and the one
+wrong turn each is mistaken for.
+
+## Overview
+
+The six run shapes differ on two axes only: **what the child gets for stdin,
+stdout and stderr**, and **who waits for it**. Everything else — the spawn,
+the parallel drain, the `SIGTERM` → grace → `SIGKILL` ladder, exit detection —
+is one shared core.
+
+Read the table on those two columns first. The last column is the mistake each
+one is actually confused for in practice, which is usually more useful than the
+description.
+
+## The table
+
+| API | stdin | stdout / stderr | Deadline | Cancellation | Sync or async | Reach for it when | Mistaken for |
+|---|---|---|---|---|---|---|---|
+| ``TimedShellExecutor/run(_:cwd:env:timeout:stdin:)`` | `/dev/null`, or one `Data` written then closed | captured to `Data`, drained in parallel | `timeout:`, default **10 s** | kills the child | `async` (actor) | you want a command's output and exit code | ``TerminalProcess`` — if the child is a TUI, `/dev/null` stdin makes it see no terminal |
+| ``TimedShellExecutor/runStreaming(_:cwd:env:deadline:stdin:stop:onStdout:onStderr:onSpawn:)`` | same | captured **and** delivered to your sink as it arrives; `onSpawn` hands you the pid | ``ShellDeadline`` — `.after(_:)` or `.unbounded` | kills the child | `async` (actor) | a long build or test run you want to show progress for | ``InteractiveProcess`` — a sink is one-way; you cannot answer the child |
+| ``TimedShellExecutor/runBlocking(_:cwd:env:deadline:stdin:stop:onSpawn:)`` | same | captured to `Data` | ``ShellDeadline`` | — the thread is parked, there is no task to cancel | **synchronous**, parks the calling thread | a synchronous entry point: a plain `main`, a `deinit`, an AppKit action | ``TimedShellExecutor/run(_:cwd:env:timeout:stdin:)`` — calling this from `async` code parks a cooperative thread |
+| ``DetachedProcess`` | `/dev/null`, always | `.discard` or `.file(_:)` — **one sink for both** | none; it is not waited on | not cancellable; it is meant to outlive you | `init` is synchronous, ``DetachedProcess/exitCode()`` is `async` if you choose to wait | a daemon or background job that must survive this process | ``TimedShellExecutor`` — a captured run's deadline would kill the daemon, or the call would never return |
+| ``InteractiveProcess`` | a pipe you write lines to, as often as you like | stdout read line by line with a per-read deadline; stderr captured to a 64 KiB ring (``InteractiveProcess/stderrText``) | per `readLine` deadline, not per run | not cancellable; you call ``InteractiveProcess/terminate()`` | synchronous calls on a `Sendable` handle | a REPL, a language server, an MCP peer — anything you hold a conversation with | ``TimedShellExecutor`` with `stdin:` — that writes one `Data` and closes the pipe; there is no second turn |
+| ``TerminalProcess/run(_:cwd:env:deadline:attachment:forwardedSignals:stop:onSpawn:)`` | **this process's fd 0** — the operator's keyboard | **this process's fd 1 and 2** — nothing is captured | ``ShellDeadline``, default `.unbounded` | kills the child | `async` | `tmux attach`, `fzf`, an editor, a TUI, anything that draws on the screen | ``DetachedProcess`` — both decline to capture, but detached never waits and has no terminal |
+
+If something else in your program must know which children are alive, run them
+through ``TrackedShellExecutor``: see "A child you keep on a ledger" below.
+
+### The two options
+
+Both apply to any ``TimedShellExecutor`` run and to ``TerminalProcess``.
+
+| Option | What it changes | What it does **not** change |
+|---|---|---|
+| ``ShellDeadline`` | `.after(_:)` sets a limit; `.unbounded` removes it | the parallel drain, the stop ladder, and cancellation all behave identically. `.unbounded` is not "no supervision" — it is "no clock" |
+| ``ProcessStopRequest`` | a button the caller can press to end the child mid-run, from a sink or from another task | it is not cancellation: ``ProcessStopRequest/isRequested`` means *the caller asked*, and a cancelled task did not |
+
+## Running a command for its output
+
+The default case, and the one to reach for unless something below applies.
+
+<!-- snippet: capturingOutput — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let executor = TimedShellExecutor()
+let result = try await executor.run([HostPath.echo, "hello"], timeout: 5)
+return result.stdoutString
+```
+
+``ShellCommandResult`` carries `exitCode`, `stdout`, `stderr` and `duration`,
+with ``ShellCommandResult/stdoutString`` and
+``ShellCommandResult/stderrString`` for the common case. A non-zero exit code
+is **returned, not thrown** — only a launch failure or a fired deadline throws
+``ShellError``.
+
+The deadline defaults to 10 seconds. That default is a deliberate floor, not a
+guess at your command: anything that might legitimately run longer should say
+so with ``ShellDeadline``.
+
+## Streaming a long build
+
+When the run is long enough that the operator needs to see it move, take
+`onStdout` and let the bytes through as they arrive. They are still captured,
+so ``ShellCommandResult`` is complete at the end — the sink is an addition, not
+a diversion.
+
+<!-- snippet: streamingALongBuild — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let executor = TimedShellExecutor()
+let lines = LockedState<[String]>([])
+let pid = LockedState<Int32?>(nil)
+
+_ = try await executor.runStreaming(
+    [HostPath.sh, "-c", "echo configuring; echo compiling; echo linking"],
+    deadline: .after(600),
+    onStdout: { chunk in
+        let text = String(bytes: chunk, encoding: .utf8) ?? ""
+        lines.withLock { $0.append(contentsOf: text.split(separator: "\n").map(String.init)) }
+    },
+    onSpawn: { spawned in pid.withLock { $0 = spawned } }
+)
+
+return (lines.withLock { $0 }, pid.withLock { $0 })
+```
+
+Two details worth knowing. The sink closures are `@Sendable` and are called
+from the drain, not from your actor, which is why the lines above go into a
+`LockedState` rather than a plain array. And `onSpawn` fires once, immediately
+after the spawn, with the child's pid — that is the hook for a progress UI that
+wants to name the process, or for a supervisor that records it.
+
+## A synchronous bridge
+
+``TimedShellExecutor/runBlocking(_:cwd:env:deadline:stdin:stop:onSpawn:)``
+exists for the places where there is no `await` to be had.
+
+<!-- snippet: synchronousBridge — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+// No `await` to be had here: a synchronous `main`, a `deinit`, an
+// AppKit action. `runBlocking` parks THIS thread until the child exits.
+let result = try TimedShellExecutor.runBlocking([HostPath.echo, "ready"], timeout: 5)
+return result.exitCode
+```
+
+> Important: It parks the calling thread until the child exits. From `async`
+> code that is a misuse: a cooperative-pool thread is a scarce resource and
+> parking one can starve unrelated work. If you have an `await`, use
+> ``TimedShellExecutor/run(_:cwd:env:timeout:stdin:)``.
+
+## A run with no deadline
+
+Added in 0.11.0, because a bounded run is wrong for a whole class of commands:
+model inference, `notarytool --wait`, `swift build`, a package-manager
+install. Before it existed, callers hand-rolled `Process()` to escape the
+mandatory limit and lost the drain and the stop ladder with it.
+
+<!-- snippet: noDeadline — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let executor = TimedShellExecutor()
+// `.unbounded` removes the deadline and NOTHING else: the drain still
+// runs in parallel, and cancelling the task still stops the child.
+let result = try await executor.run([HostPath.sleep, "0.2"], deadline: .unbounded)
+return result.exitCode
+```
+
+`.unbounded` removes the clock and nothing else. The pipes are still drained in
+parallel, the child is still killed if the task is cancelled, and a
+``ProcessStopRequest`` still works. What it does mean is that **cancellation
+becomes the only way out**, so an unbounded run belongs in a task someone can
+cancel.
+
+## Stopping a child mid-stream
+
+When the caller learns from the first bytes that it has what it needs — a
+framing header, a byte cap, a daemon's "ready" line.
+
+<!-- snippet: stoppingEarly — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let executor = TimedShellExecutor()
+let stop = ProcessStopRequest()
+
+let result = try await executor.runStreaming(
+    [HostPath.sh, "-c", "echo header; sleep 30"],
+    deadline: .unbounded,
+    stop: stop,
+    onStdout: { _ in
+        // The header is all this caller wanted. `stop()` is
+        // non-blocking by contract, so calling it from the sink is
+        // safe — it presses the button and returns.
+        stop.stop()
+    }
+)
+
+// `isRequested` is set synchronously by `stop()`. `outcome` is NOT:
+// the SIGTERM/SIGKILL ladder runs in a detached task, so it may still
+// be nil here. Read it for logging, never to branch on right away.
+return (result.stdoutString, stop.isRequested)
+```
+
+``ProcessStopRequest/stop()`` returns immediately and runs the ladder on a
+detached task, which is what makes it safe to call from the drain. That has one
+consequence worth stating plainly: ``ProcessStopRequest/isRequested`` is set
+synchronously, but ``ProcessStopRequest/outcome`` is filled in **after** the
+ladder finishes, so it can still be `nil` the instant the run returns. Read it
+to log what happened, not to branch on immediately. A `nil` outcome means "no
+stop has finished" — never "it stopped cleanly", which is the distinction
+``ProcessStopOutcome`` exists to keep.
+
+## A child that outlives the caller
+
+<!-- snippet: detachedDaemon — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let daemon = try DetachedProcess(
+    [HostPath.sh, "-c", "echo started; sleep 30"],
+    output: .file(logFile)
+)
+let pid = daemon.processIdentifier
+// Nothing waits for it. Returning from this scope does not reap it.
+return (pid, daemon.terminate())
+```
+
+``DetachedProcess`` points stdin at `/dev/null` and both output streams at the
+**same** sink — ``DetachedOutput/discard`` or ``DetachedOutput/file(_:)``. It
+has no deadline because nothing is waiting: the whole point is that returning
+from the scope does not reap the child. If you do want to wait, later and by
+choice, ``DetachedProcess/exitCode()`` is there; ``DetachedProcess/terminate(grace:)``
+runs the same ladder and reports a ``ProcessStopOutcome``.
+
+## A child you talk to
+
+<!-- snippet: talkingToAREPL — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let repl = try InteractiveProcess(executablePath: HostPath.cat)
+defer { _ = repl.terminate() }
+
+try repl.sendLine("ping")
+return repl.readLineString(deadline: Date().addingTimeInterval(5))
+```
+
+``InteractiveProcess`` is the only shape with a *conversation*: three live
+pipes, ``InteractiveProcess/sendLine(_:)-(String)`` as often as you need, and
+``InteractiveProcess/readLine(deadline:)`` with a deadline **per read** rather
+than per run — which is the right shape for a protocol peer, where each
+exchange has its own patience. stderr is captured to a 64 KiB ring you can
+read at any time with ``InteractiveProcess/stderrText``, so a child that fails
+on its third message still tells you why.
+
+## A child that owns the terminal
+
+<!-- snippet: childOwnsTheTerminal — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+// fd 0, 1 and 2 are THIS process's. The child draws on the operator's
+// screen and reads their keys; nothing is captured.
+let result = try await TerminalProcess.run([HostPath.sh, "-c", "exit 3"])
+return result.exitCode
+```
+
+The one deliberate inheritance in the package: ``TerminalAttachment/inherited``
+hands the child this process's fd 0, 1 and 2. There is no `stdout` on
+``TerminalRunResult``, and that absence is the type's statement — the bytes
+went to the screen as they were produced.
+
+The deadline defaults to ``ShellDeadline/unbounded``, which is the honest answer
+for `tmux attach`: it ends when the operator ends it. Terminal signals are
+forwarded while the child holds the terminal, and
+``TerminalRunResult/forwardedSignals`` reports which ones **actually** were —
+it can be fewer than you asked for, because a signal a platform cannot ignore
+cannot be forwarded either.
+
+> Note: A non-zero exit code here is a result, not an error. `fzf` exits 130
+> when the operator presses Ctrl-C and 1 when they pick nothing, and both are
+> answers the caller needs.
+
+## A child you keep on a ledger
+
+<!-- snippet: trackingChildren — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+// Your ledger: a supervisor, a health check, anything that must know
+// which children are alive.
+actor Ledger: ProcessTracking {
+    private(set) var events: [String] = []
+    func register(pid: Int32) { events.append("register \(pid)") }
+    func unregister(pid: Int32) { events.append("unregister \(pid)") }
+}
+
+let ledger = Ledger()
+let executor = TrackedShellExecutor(tracker: ledger)
+_ = try await executor.run([HostPath.echo, "hello"], cwd: nil, env: nil, timeout: 5, stdin: nil)
+return await ledger.events
+```
+
+``TrackedShellExecutor`` is a ``ShellExecutorProtocol``, so it drops in where an
+executor is already injected. It tells your ``ProcessTracking`` the pid once the
+child has launched, and releases it once after the child exits, times out or
+fails. A child that never launched is never registered. A `nil` stdin gives the
+child `/dev/null`, as everywhere else.
+
+## Where to go next
+
+- Previous: <doc:ShellKit>, the overview.
+- Next: <doc:MigratingFromProcess>, if you are replacing a `Process()` you already have.
+
+## Topics
+
+### The run shapes
+
+- ``TimedShellExecutor``
+- ``DetachedProcess``
+- ``InteractiveProcess``
+- ``TerminalProcess``
+
+### Tracking live children
+
+- ``TrackedShellExecutor``
+- ``ProcessTracking``
+
+### The options
+
+- ``ShellDeadline``
+- ``ProcessStopRequest``
+- ``ProcessStopOutcome``
+
+### Results and errors
+
+- ``ShellCommandResult``
+- ``TerminalRunResult``
+- ``ShellError``
