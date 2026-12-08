@@ -193,3 +193,14 @@ test_file_patterns = ["**/ShellKitTests/TerminalProcessTests.swift"]
 expected_test_min = 14
 timeout_seconds = 600
 description = "ShellKit — TerminalProcess: exit-code fidelity, `.inherited` changes nothing, a given descriptor is never an undrained pipe (200 KiB), deadline, cancellation, stop, and SIGWINCH forwarding with the previous disposition restored. Run: kagami test --scope ShellKitTerminal --strict"
+
+[[scopes]]
+name = "ShellKitTracked"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["TrackedShellExecutorTests"]
+test_file_patterns = ["**/ShellKitTests/TrackedShellExecutorTests.swift"]
+expected_test_min = 5
+timeout_seconds = 300
+description = "ShellKitTracked: TrackedShellExecutor registers each child with a ProcessTracking and releases it on every exit; nil stdin is /dev/null. Run: kagami test --scope ShellKitTracked --strict"
