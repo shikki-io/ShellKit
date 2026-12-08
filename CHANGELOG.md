@@ -3,6 +3,14 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.12.0 — 2026-12-08
+
+MINOR: additive API, no breaking change.
+
+**`TrackedShellExecutor(tracker:)` and `ProcessTracking`** (#38): a `ShellExecutorProtocol` that registers the child's pid with your tracker on spawn and releases it on every exit; `nil` stdin gives `/dev/null`. The tracker implementation stays with the consumer.
+
+**CI — the Windows workflow no longer rejects every pipeline** (#37): its two steps named no `image`, and Woodpecker lints the whole config set, so `linux-build` and `musl-cross` had never run. One timing-dependent test in `DetachedProcessTests` waits on the condition instead.
+
 ## 0.11.0 — 2026-12-04
 
 MINOR: additive API, one bug fix, no breaking change.
