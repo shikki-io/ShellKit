@@ -25,6 +25,9 @@ description.
 | ``InteractiveProcess`` | a pipe you write lines to, as often as you like | stdout read line by line with a per-read deadline; stderr captured to a 64 KiB ring (``InteractiveProcess/stderrText``) | per `readLine` deadline, not per run | not cancellable; you call ``InteractiveProcess/terminate()`` | synchronous calls on a `Sendable` handle | a REPL, a language server, an MCP peer — anything you hold a conversation with | ``TimedShellExecutor`` with `stdin:` — that writes one `Data` and closes the pipe; there is no second turn |
 | ``TerminalProcess/run(_:cwd:env:deadline:attachment:forwardedSignals:stop:onSpawn:)`` | **this process's fd 0** — the operator's keyboard | **this process's fd 1 and 2** — nothing is captured | ``ShellDeadline``, default `.unbounded` | kills the child | `async` | `tmux attach`, `fzf`, an editor, a TUI, anything that draws on the screen | ``DetachedProcess`` — both decline to capture, but detached never waits and has no terminal |
 
+If something else in your program must know which children are alive, run them
+through ``TrackedShellExecutor``: see "A child you keep on a ledger" below.
+
 ### The two options
 
 Both apply to any ``TimedShellExecutor`` run and to ``TerminalProcess``.
@@ -229,6 +232,35 @@ cannot be forwarded either.
 > when the operator presses Ctrl-C and 1 when they pick nothing, and both are
 > answers the caller needs.
 
+## A child you keep on a ledger
+
+<!-- snippet: trackingChildren — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+// Your ledger: a supervisor, a health check, anything that must know
+// which children are alive.
+actor Ledger: ProcessTracking {
+    private(set) var events: [String] = []
+    func register(pid: Int32) { events.append("register \(pid)") }
+    func unregister(pid: Int32) { events.append("unregister \(pid)") }
+}
+
+let ledger = Ledger()
+let executor = TrackedShellExecutor(tracker: ledger)
+_ = try await executor.run([HostPath.echo, "hello"], cwd: nil, env: nil, timeout: 5, stdin: nil)
+return await ledger.events
+```
+
+``TrackedShellExecutor`` is a ``ShellExecutorProtocol``, so it drops in where an
+executor is already injected. It tells your ``ProcessTracking`` the pid once the
+child has launched, and releases it once after the child exits, times out or
+fails. A child that never launched is never registered. A `nil` stdin gives the
+child `/dev/null`, as everywhere else.
+
+## Where to go next
+
+- Previous: <doc:ShellKit>, the overview.
+- Next: <doc:MigratingFromProcess>, if you are replacing a `Process()` you already have.
+
 ## Topics
 
 ### The run shapes
@@ -237,6 +269,11 @@ cannot be forwarded either.
 - ``DetachedProcess``
 - ``InteractiveProcess``
 - ``TerminalProcess``
+
+### Tracking live children
+
+- ``TrackedShellExecutor``
+- ``ProcessTracking``
 
 ### The options
 
