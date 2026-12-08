@@ -40,13 +40,13 @@ import Foundation
 public actor TimedShellExecutor: ShellExecutorProtocol {
     /// SIGKILL grace period after SIGTERM. 1 second is sufficient for
     /// well-behaved processes; D-state processes are killed forcibly by SIGKILL.
-    private static let sigtermGracePeriod: TimeInterval = 1.0
+    static let sigtermGracePeriod: TimeInterval = 1.0
 
     /// W1.4 — post-exit pipe-drain grace. After the child exits, its buffered
     /// output flushes within milliseconds; anything later can only come from a
     /// grandchild that inherited the write-end. 2 s is generous for flush and
     /// keeps a daemonized holder from hanging the caller forever.
-    private static let drainGracePeriod: TimeInterval = 2.0
+    static let drainGracePeriod: TimeInterval = 2.0
 
     private let semaphore: AsyncSemaphore
 
