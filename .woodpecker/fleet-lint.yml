@@ -1,0 +1,13 @@
+# Fleet lint rules: a finding not in the baseline fails the pipeline.
+when:
+  event: [pull_request, push, manual]
+  branch: [main, develop, "epic/*", "feat/*", "fix/*", "chore/*", "agent/*", "story/*"]
+
+labels:
+  platform: linux/amd64
+
+steps:
+  fleet-lint:
+    image: ghcr.io/realm/swiftlint:0.65.1
+    commands:
+      - ./scripts/fleet-lint.sh
