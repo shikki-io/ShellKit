@@ -17,6 +17,9 @@ want, and <doc:ChoosingAProcessAPI> answers it in a table. If you are replacing
 an existing `Process()`, <doc:MigratingFromProcess> maps the raw shapes onto
 the wrappers line by line.
 
+Reading in order: this overview, then <doc:ChoosingAProcessAPI>, then
+<doc:MigratingFromProcess>. Each page links to the next and back.
+
 ### The rule that surprises people
 
 A captured run gives the child **`/dev/null` on stdin**, never your terminal.
@@ -54,6 +57,11 @@ with a delay on it.
 - ``TerminalProcess``
 - ``TerminalAttachment``
 - ``TerminalRunResult``
+
+### Tracking live children
+
+- ``TrackedShellExecutor``
+- ``ProcessTracking``
 
 ### Talking to a child
 

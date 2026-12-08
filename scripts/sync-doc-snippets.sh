@@ -1,34 +1,20 @@
 #!/usr/bin/env bash
-# sync-doc-snippets.sh — copy the compiled snippets into the DocC catalog.
+# sync-doc-snippets.sh <snippets.swift> <catalog.docc> — copy compiled snippets into a DocC catalog.
 #
-# `DocumentationFenceRatchetTests` FAILS when the catalog's fenced Swift and
-# `Tests/ShellKitTests/DocumentationSnippetTests.swift` disagree. That gate is
-# the guarantee; this script is how you satisfy it after changing a snippet,
-# instead of retyping the code into the markdown by hand.
+# Fleet tool. The source is obyw-one/shi-archi `scripts/sync-doc-snippets.sh`: change it there, then copy it
+# into each consuming repo, whose drift test pins the copy's digest. Never edit a consumer's copy.
 #
-# Each generated fence carries a provenance marker:
-#
-#     <!-- snippet: capturingOutput — kept identical to … -->
-#     ```swift
-#     …
-#     ```
-#
-# The marker names the function in the Swift file whose BODY the fence holds.
-# This script rewrites the fence under every marker from that function, so the
-# Swift file is the single source and the markdown is a copy with a stated
-# origin. Fences with NO marker are left alone — those are the `// Before`
-# illustrations of raw `Process()`, which deliberately do not compile.
-#
-# Run it, then run the gate:
-#     ./scripts/sync-doc-snippets.sh && swift test --filter Documentation
-set -uo pipefail
-cd "$(dirname "$0")/.."
-exec /usr/bin/python3 - "$@" <<'PY'
+# Contract with the Swift file: the snippets are `static func`s inside `enum DocSnippet {`, which ends at the
+# line `// MARK: - The snippets actually run`. A fence preceded by `<!-- snippet: <functionName> ... -->` is
+# rewritten from that function's body. Fences without a marker are left alone.
+# Run from the consuming package's root.
+set -euo pipefail
+[ "$#" -eq 2 ] || { echo "usage: $0 <snippets.swift> <catalog.docc>" >&2; exit 64; }
+exec /usr/bin/python3 -I - "$@" <<'PY'
 import pathlib, re, sys
 
-SWIFT = pathlib.Path("Tests/ShellKitTests/DocumentationSnippetTests.swift")
-CATALOG = pathlib.Path("Sources/ShellKit/ShellKit.docc")
-
+SWIFT = pathlib.Path(sys.argv[1])
+CATALOG = pathlib.Path(sys.argv[2])
 src = SWIFT.read_text().split("\n")
 try:
     start = next(i for i, l in enumerate(src) if l.startswith("enum DocSnippet {"))
@@ -61,7 +47,10 @@ if not bodies:
     sys.exit(f"{SWIFT}: no `static func` snippets found — refusing to blank the catalog")
 
 changed_files = 0
-for md in sorted(CATALOG.glob("*.md")):
+pages = sorted(CATALOG.glob("*.md"))
+if not pages:
+    sys.exit(f"{CATALOG}: no markdown pages found")
+for md in pages:
     lines = md.read_text().split("\n")
     out, idx, changed = [], 0, 0
     while idx < len(lines):

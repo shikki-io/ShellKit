@@ -169,4 +169,17 @@ struct DocumentationFenceRatchetTests {
         #expect(Self.contains(haystack: compiled, needle: compiled))
         #expect(!Self.contains(haystack: compiled, needle: drifted))
     }
+
+    /// The script is a copy of obyw-one/shi-archi's fleet tool. An intended update changes the source there,
+    /// copies it here and re-pins this digest.
+    @Test("the snippet sync script is the unedited copy of the shi-archi tool")
+    func syncScriptHasNotDrifted() throws {
+        let script = TestPackagePaths.packageRoot()
+            .appending(path: "scripts", directoryHint: .isDirectory)
+            .appending(path: "sync-doc-snippets.sh", directoryHint: .notDirectory)
+        let digest = try Data(contentsOf: script).reduce(UInt64(0xcbf2_9ce4_8422_2325)) {
+            ($0 ^ UInt64($1)) &* 0x100_0000_01b3
+        }
+        #expect(digest == 0x38c1_3171_5a2c_b9d6, "edit the source in obyw-one/shi-archi, not this copy")
+    }
 }

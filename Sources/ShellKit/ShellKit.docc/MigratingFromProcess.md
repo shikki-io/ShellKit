@@ -4,6 +4,9 @@ The raw shapes, the wrapper each becomes, and the four bugs you stop writing.
 
 ## Overview
 
+New to the package? <doc:ChoosingAProcessAPI> compares the run shapes side by
+side; this page starts from the code you already have.
+
 Every `Process()` in a codebase is one of a handful of shapes. This page maps
 each onto its wrapper. The mapping is mechanical, but the reasons are not, and
 the reasons are what keep the replacement from being re-hand-rolled six months
@@ -243,6 +246,11 @@ composes a platform-correct absolute path from components. An `args[0]` that is
 already absolute is exec'd directly; a bare name goes through
 ``ExecutableResolver``, which follows the platform's own lookup — including
 `PATHEXT` on Windows via ``PlatformPaths``.
+
+## Where to go next
+
+- Previous: <doc:ChoosingAProcessAPI>, which also covers tracking live children with ``TrackedShellExecutor``.
+- Back to <doc:ShellKit>, the overview.
 
 ## Topics
 

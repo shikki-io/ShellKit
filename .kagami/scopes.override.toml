@@ -231,7 +231,7 @@ test_file_patterns = [
     "**/ShellKitTests/DocumentationSnippetTests.swift",
     "**/ShellKitTests/DocumentationFenceRatchetTests.swift",
 ]
-# 9 runnable examples + 3 ratchet tests. Measured counts, not a chosen floor.
-expected_test_min = 12
+# 10 runnable examples + 4 ratchet tests. Measured counts, not a chosen floor.
+expected_test_min = 14
 timeout_seconds = 600
 description = "ShellKit — the DocC catalog: every documented example compiles and runs, and the catalog's fences match the compiled snippets. Run: kagami test --scope ShellKitDocs --strict"

@@ -34,6 +34,23 @@ import Testing
 /// between the fences in `ShellKit.docc`, dedented by one level.
 enum DocSnippet {
 
+    // MARK: TrackedShellExecutor — keep a ledger of live children
+
+    static func trackingChildren() async throws -> [String] {
+        // Your ledger: a supervisor, a health check, anything that must know
+        // which children are alive.
+        actor Ledger: ProcessTracking {
+            private(set) var events: [String] = []
+            func register(pid: Int32) { events.append("register \(pid)") }
+            func unregister(pid: Int32) { events.append("unregister \(pid)") }
+        }
+
+        let ledger = Ledger()
+        let executor = TrackedShellExecutor(tracker: ledger)
+        _ = try await executor.run([HostPath.echo, "hello"], cwd: nil, env: nil, timeout: 5, stdin: nil)
+        return await ledger.events
+    }
+
     // MARK: TimedShellExecutor.run — capture a command's output
 
     static func capturingOutput() async throws -> String {
@@ -153,6 +170,13 @@ enum DocSnippet {
 struct DocumentationSnippetTests {
 
     private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
+
+    @Test("a tracked run registers the child's pid and releases the same one")
+    func trackingChildrenWorks() async throws {
+        let events = try await DocSnippet.trackingChildren()
+        let pid = try #require(events.first?.split(separator: " ").last)
+        #expect(events == ["register \(pid)", "unregister \(pid)"])
+    }
 
     @Test("capturing a command's output returns its stdout")
     func capturingOutputWorks() async throws {
