@@ -192,8 +192,9 @@ public final class ProcessStopRequest: Sendable {
     private func deliver(to process: Process) {
         let grace = grace
         let state = state
-        Task.detached {
-            let outcome = await stopProcessAsync(process, grace: grace)
+        // A thread of its own, not a task: the blocking path may hold every cooperative-pool thread.
+        DispatchQueue.global().async {
+            let outcome = stopProcess(process, grace: grace)
             state.withLock { $0.outcome = outcome }
         }
     }

@@ -3,6 +3,14 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.12.1 — 2026-12-08
+
+PATCH: a deadlock fix, no API change.
+
+**Fix — `runBlocking` could deadlock the process.** It started the run as a `Task.detached` and blocked the calling thread on a semaphore. When enough cooperative-pool threads were inside it at once (a synchronous function reached from many tasks), no thread was left to run the task that would wake them. The blocking path now spawns, drains and waits on the calling thread with no Swift concurrency, and `ProcessStopRequest` delivers a stop on a Dispatch queue instead of a task.
+
+A caller on a pool thread still occupies that thread while the child runs. From async code, prefer `run(_:)`.
+
 ## 0.12.0 — 2026-12-08
 
 MINOR: additive API, no breaking change.

@@ -45,28 +45,116 @@ extension TimedShellExecutor {
         stop: ProcessStopRequest? = nil,
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) throws -> ShellCommandResult {
-        let outcome = LockedState<Result<ShellCommandResult, Error>?>(nil)
-        let done = DispatchSemaphore(value: 0)
-        // The request is created here rather than inside `spawnAndWait` so a
-        // caller-supplied one is honoured and a missing one still gives the core
-        // something to attach the child to.
+        // The request is created here when the caller gave none, so the wait always has one to attach the child to.
         let request = stop ?? ProcessStopRequest()
-        Task.detached {
-            do {
-                let result = try await spawnAndWait(
-                    ChildSpec(args: args, cwd: cwd, env: env),
-                    deadline: deadline, stdin: stdin, stop: request, onSpawn: onSpawn
-                )
-                outcome.withLock { $0 = .success(result) }
-            } catch {
-                outcome.withLock { $0 = .failure(error) }
+        return try spawnAndBlock(
+            ChildSpec(args: args, cwd: cwd, env: env),
+            deadline: deadline, stdin: stdin, stop: request, onSpawn: onSpawn
+        )
+    }
+
+    /// The same run as `spawnAndWait`, on the calling thread. It uses no Swift concurrency at all: a caller that
+    /// is itself a cooperative-pool thread must never wait on work that needs another pool thread to progress.
+    private static func spawnAndBlock(
+        _ spec: ChildSpec,
+        deadline: ShellDeadline,
+        stdin: Data?,
+        stop: ProcessStopRequest,
+        onSpawn: (@Sendable (Int32) -> Void)?
+    ) throws -> ShellCommandResult {
+        let start = Date()
+        let process = makeChildProcess(spec)
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        for handle in [
+            stdoutPipe.fileHandleForWriting, stderrPipe.fileHandleForWriting,
+            stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading,
+        ] {
+            setCloseOnExec(handle.fileDescriptor)
+        }
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        if let stdin {
+            let stdinPipe = Pipe()
+            process.standardInput = stdinPipe
+            stdinPipe.fileHandleForWriting.writeabilityHandler = { handle in
+                handle.write(stdin)
+                handle.closeFile()
+                handle.writeabilityHandler = nil
             }
-            done.signal()
+        } else {
+            process.standardInput = FileHandle.nullDevice
         }
-        done.wait()
-        guard let result = outcome.withLock({ $0 }) else {
-            preconditionFailure("runBlocking resumed without an outcome")
+
+        let stdoutDrain = BlockingDrain(handle: stdoutPipe.fileHandleForReading)
+        let stderrDrain = BlockingDrain(handle: stderrPipe.fileHandleForReading)
+
+        // Foundation calls this on its own queue, never on the cooperative pool.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        defer { stop.detach() }
+        do {
+            try process.run()
+        } catch {
+            throw ShellError.launchFailed(args: spec.args, underlying: error.localizedDescription)
         }
-        return try result.get()
+        stop.attach(process)
+        onSpawn?(process.processIdentifier)
+
+        var firedLimit: TimeInterval?
+        var kernelStatus: Int32?
+        while exited.wait(timeout: .now() + .milliseconds(20)) == .timedOut {
+            #if canImport(Glibc) || canImport(Musl)
+            if let status = process.kernelReportedExitStatus {
+                kernelStatus = status
+                break
+            }
+            #endif
+            if firedLimit == nil, let limit = deadline.seconds, Date().timeIntervalSince(start) >= limit {
+                firedLimit = limit
+                _ = stopProcess(process, grace: Self.sigtermGracePeriod)
+            }
+        }
+
+        // A grandchild can hold the pipes open after the child is gone: wait for both only up to the grace.
+        let drainDeadline = DispatchTime.now() + Self.drainGracePeriod
+        let stdout = stdoutDrain.value(by: drainDeadline)
+        let stderr = stderrDrain.value(by: drainDeadline)
+
+        if let firedLimit {
+            throw ShellError.timeout(args: spec.args, limit: firedLimit)
+        }
+        return ShellCommandResult(
+            exitCode: kernelStatus ?? process.terminationStatus,
+            stdout: stdout, stderr: stderr, duration: Date().timeIntervalSince(start))
+    }
+}
+
+/// Collects a pipe's bytes for a caller that blocks, without a task or an actor.
+private final class BlockingDrain: Sendable {
+    private let buffer: LockedState<Data>
+    private let ended: DispatchSemaphore
+    private let pump: PipePump
+
+    init(handle: FileHandle) {
+        let buffer = LockedState(Data())
+        let ended = DispatchSemaphore(value: 0)
+        self.buffer = buffer
+        self.ended = ended
+        self.pump = PipePump(
+            handle: handle,
+            onChunk: { chunk in buffer.withLock { $0.append(chunk) } },
+            onEnd: { ended.signal() }
+        )
+        pump.start()
+    }
+
+    /// The bytes read so far, once the pipe ends or `deadline` passes.
+    func value(by deadline: DispatchTime) -> Data {
+        _ = ended.wait(timeout: deadline)
+        pump.stop(waiting: false)
+        return buffer.withLock { $0 }
     }
 }
