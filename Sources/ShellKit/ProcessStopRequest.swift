@@ -1,5 +1,7 @@
+//
 //  ProcessStopRequest.swift
 //  ShellKit
+//
 
 import CoreKit
 import Foundation
@@ -30,6 +32,19 @@ import Foundation
 /// SIGTERM → grace → SIGKILL the deadline watchdog uses.
 ///
 /// ## Contract
+///
+/// - ``stop()`` is **non-blocking** and **idempotent**. It must be, because it
+///   is called from a pipe-drain thread (a slow sink stalls the drain, which is
+///   the pipe-deadlock class) and from `onCancel` (a synchronous handler on
+///   whichever thread cancelled the task).
+/// - ``stop()`` may be called **before** the spawn. The request is remembered
+///   and delivered the moment the child exists, so a stop that races the launch
+///   cannot be lost.
+/// - ``stop()`` may be called **after** the run returns. It is then a no-op: the
+///   child has been reaped and the request no longer holds it.
+/// - One request serves one run at a time. Reusing an instance across runs is
+///   sound but pointless — once ``isRequested`` is true it stays true, so the
+///   next run would be stopped at its own spawn.
 ///
 /// ## What the caller learns
 ///
@@ -159,7 +174,6 @@ public final class ProcessStopRequest: Sendable {
     private func deliver(to process: Process) {
         let grace = grace
         let state = state
-        // A thread of its own, not a task: the blocking path may hold every cooperative-pool thread.
         DispatchQueue.global().async {
             let outcome = stopProcess(process, grace: grace)
             state.withLock { $0.outcome = outcome }

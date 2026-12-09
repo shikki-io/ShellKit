@@ -7,14 +7,6 @@ import XCTest
 final class DetachedProcessTests: XCTestCase {
 
     // MARK: - Scratch space
-    //
-    // WHY NOT `NSTemporaryDirectory()`, WHICH THIS USED TO DO.
-    //
-    // `TestScratch` is CoreKit's answer, and its doc comment says so outright
-    // ("Replaces NSTemporaryDirectory"). It gives a per-package, per-run sandbox
-    // plus `removeScratchDir`, `sweep` and `isInsideSandbox` — the last of which
-    // is what lets `testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown` prove
-    // a directory is inside the managed sandbox rather than loose in /tmp.
     private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
 
     /// Every directory ``scratch(_:)`` has created, in creation order.
@@ -108,8 +100,6 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 2. A chatty child does not block: no pipe, no 64 KiB wall
 
     func testChattyChildCompletesWithDiscardedOutput() async throws {
-        // 400 KiB of stdout — six times the pipe buffer. A piped primitive
-        // that nobody drains deadlocks here; this one must exit cleanly.
         let child = try DetachedProcess([HostPath.sh, "-c", "yes shikki | head -50000"])
         let code = await child.exitCode()
         XCTAssertEqual(code, 0)
@@ -144,7 +134,6 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 5. No shell: an argument is never re-parsed
 
     func testArgumentsAreNotReparsedByAShell() async throws {
-        // Through `sh -c` this would substitute a command. As argv it is text.
         let log = try scratch("argv.log")
         let marker = try scratch("should-not-exist").path
         let child = try DetachedProcess(
@@ -171,13 +160,13 @@ final class DetachedProcessTests: XCTestCase {
         }
     }
 
-    // MARK: - 7. terminate() stops the child and is idempotent
+    // MARK: - 7. terminate stops the child and is idempotent
 
     func testTerminateStopsTheChildAndIsIdempotent() async throws {
         let child = try DetachedProcess([HostPath.sh, "-c", "sleep 30"])
         child.terminate()
         XCTAssertFalse(child.isRunning, "SIGTERM then SIGKILL — no survivor")
-        child.terminate()  // must not trap, must not hang
+        child.terminate()
     }
 
     // MARK: - 8. An empty argv is refused, not spawned

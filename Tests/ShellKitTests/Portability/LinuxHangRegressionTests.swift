@@ -10,8 +10,20 @@ import Testing
     import Musl
 #endif
 
-/// Regression tests for two Linux hangs where a portable call sat behind a Darwin-only guard.
-/// Both fail on Linux before the fix; a macOS run or a musl cross build cannot see them.
+/// Both were `#if canImport(Darwin)` wrapped around a *portable* call, so on
+/// Linux the arm was empty. Neither a macOS test run nor a musl cross build can
+/// see that: the tests take the Darwin arm, and the cross build compiles the
+/// empty one. These tests fail on Linux before the fix and pass on both after,
+/// which is the only shape of evidence that distinguishes the two.
+///
+/// Why these assertions and not a timing race. The obvious pipe test — spawn a
+/// short-lived child beside a long-lived one and time the short one — depends on
+/// the two spawns overlapping, so it passes or fails with machine load. Two
+/// separate suites in this fleet were caught doing exactly that today
+/// (`ShellKitDetached` and shi-secrets' `ShiSecretsBrokerProcessE2E`, both
+/// green at one commit and hung at another with no code change between). So
+/// these assert the mechanism on the real file descriptors instead: a
+/// deterministic question with the same answer under any load.
 @Suite("Linux hang regressions — guarded portable calls")
 struct LinuxHangRegressionTests {
 
@@ -33,17 +45,9 @@ struct LinuxHangRegressionTests {
             executablePath: HostPath.sh,
             arguments: ["-c", #"trap "" TERM; while :; do sleep 0.2; done"#]
         )
-        // The initialiser spawns; there is no separate launch step.
-        // Let the trap install before signalling, or we race the shell's startup
-        // and may SIGTERM a process that has not yet ignored it — which would
-        // pass for the wrong reason.
         try await Task.sleep(for: .milliseconds(300))
         #expect(proc.isRunning, "child exited before the test could signal it")
 
-        // terminate() is synchronous and, before the fix, unbounded. Run it off
-        // the test task and race a deadline so a regression is a FAILURE with a
-        // message, never a suite that stops reporting. That distinction is the
-        // whole lesson of backlog 55a120b1.
         let returned = await withTaskGroup(of: Bool.self) { group in
             group.addTask {
                 await Task.detached { proc.terminate() }.value

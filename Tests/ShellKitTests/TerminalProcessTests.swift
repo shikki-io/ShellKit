@@ -5,18 +5,38 @@ import Testing
 
 @testable import ShellKit
 
-/// Runs attached to the caller's terminal. Nothing here forwards SIGTERM or SIGINT:
-/// a forwarder changes a process-wide disposition that children inherit across exec.
+/// a run attached to the caller's terminal.
+///
+/// ## Why nothing here forwards SIGTERM or SIGINT
+///
+/// Forwarding takes over a **process-wide** disposition: while a child holds the
+/// terminal, this process ignores the signal so it can pass it on. Swift Testing
+/// runs suites in parallel, and an ignored disposition is INHERITED across exec
+/// (measured — see `SignalForwarder`). So a test that ignored SIGTERM here would
+/// hand every child spawned by a concurrently running test a SIG_IGN for
+/// SIGTERM, and `ProcessStopRequestTests`'s "a child that honours SIGTERM is
+/// reported as graceful" would flake into `.hardTerminated` for reasons nowhere
+/// near itself.
+///
+/// Every test that actually installs a forwarder therefore uses **SIGWINCH
+/// only**, and the default set is asserted as a VALUE rather than installed. The
+/// suite is `.serialized` on top of that, so the two tests that do touch
+/// SIGWINCH cannot overlap each other.
+///
+/// SIGWINCH is also the only signal whose round trip is safe to assert at all:
+/// its default disposition is *ignore*, so `kill(getpid(), …)` cannot kill the
+/// test runner even if the implementation is broken. With a lethal signal a
+/// broken implementation would take the whole suite down instead of failing one
+/// test.
 @Suite("TerminalProcess — the run that owns the caller's terminal", .serialized)
 struct TerminalProcessTests {
 
     // MARK: - Scratch space
 
-    /// A fresh directory under the system temp dir, so run files never land in the repo.
+    private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
+
     private func scratch(_ name: String) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory
-            .appending(path: "ShellKit-TerminalProcessTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = try scratchSpace.makeScratchDir(scope: "TerminalProcessTests")
         return dir.appending(path: name)
     }
 
@@ -78,8 +98,6 @@ struct TerminalProcessTests {
         #expect(process.standardOutput as AnyObject === before.1 as AnyObject)
         #expect(process.standardError as AnyObject === before.2 as AnyObject)
 
-        // And the thing that would break a TUI: stdin must NOT have become the
-        // null device, which is what every other run shape in this kit does.
         #expect(process.standardInput as? FileHandle !== FileHandle.nullDevice)
     }
 
@@ -92,8 +110,6 @@ struct TerminalProcessTests {
             .apply(to: process)
         #expect(process.standardOutput as? FileHandle === pipe.fileHandleForWriting)
         #expect(process.standardError as? FileHandle === pipe.fileHandleForWriting)
-        // The same rule TimedShellExecutor follows: a child that reads gets EOF,
-        // never the operator's keystrokes.
         #expect(process.standardInput as? FileHandle === FileHandle.nullDevice)
     }
 
@@ -183,9 +199,6 @@ struct TerminalProcessTests {
 
     @Test("the default set is the terminal's signals, and excludes the two that cannot be forwarded")
     func theDefaultSetIsStatedNotInstalled() {
-        // A VALUE assertion on purpose: installing the default set would ignore
-        // SIGTERM process-wide and flake every concurrently running suite that
-        // relies on SIGTERM reaching a child. See this suite's note.
         let defaults = TerminalSignal.terminalDefaults
         #expect(defaults.contains(TerminalSignal.interrupt))
         #expect(defaults.contains(TerminalSignal.terminate))
@@ -197,8 +210,6 @@ struct TerminalProcessTests {
 
     @Test("a signal that cannot be ignored is not claimed as forwarded")
     func anUnforwardableSignalIsReportedHonestly() async throws {
-        // SIGKILL: the kernel acts before any handler could run. Nothing is
-        // installed, so this changes no disposition and is safe beside any test.
         let result = try await TerminalProcess.run(
             [HostPath.sh, "-c", "exit 0"],
             forwardedSignals: [9]
@@ -237,9 +248,6 @@ struct TerminalProcessTests {
             onSpawn: { pid in spawned.withLock { $0 = pid } }
         )
 
-        // The trap is armed only once the shell has printed; signalling before
-        // that would be delivered to a process with the default disposition and
-        // the test would prove nothing.
         try #require(await Self.awaitContents(of: path, containing: "ready"), "the child never armed its trap")
         _ = try #require(await Self.awaitSpawn(spawned))
 
@@ -265,15 +273,12 @@ struct TerminalProcessTests {
         )
         defer { previous.restore() }
 
-        // During the run the disposition is SIG_IGN, so the probe must NOT fire.
         _ = try await TerminalProcess.run(
             [HostPath.sh, "-c", "exit 0"],
             forwardedSignals: [TerminalSignal.windowChanged]
         )
         #expect(TerminalProcessSignalProbe.fired == 0, "nothing should have reached the probe during the run")
 
-        // After the run the probe must be back. If `remove()` had reset to
-        // SIG_DFL — or left SIG_IGN behind — this would stay 0.
         posixKill(ProcessInfo.processInfo.processIdentifier, TerminalSignal.windowChanged)
         #expect(
             await Self.awaitProbe(),

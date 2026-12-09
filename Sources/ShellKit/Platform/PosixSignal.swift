@@ -1,5 +1,7 @@
+//
 //  PosixSignal.swift
 //  ShellKit
+//
 
 import Foundation
 
@@ -34,6 +36,9 @@ func posixKill(_ pid: pid_t, _ signal: Int32) -> Int32 {
 /// along with it — and that import is what made the previous author reach for
 /// `#if canImport(Darwin)` around the escalation in `InteractiveProcess`, which
 /// turned "SIGKILL if still alive" into "nothing at all" on Linux.
+///
+/// Same function, one `#if os(Windows)` arm here, and the caller keeps one spelling on
+/// every OS.
 ///
 /// Graceful stop is **not** this function and never was: that is
 /// `Foundation.Process.terminate()`, which sends `SIGTERM`. Both of this

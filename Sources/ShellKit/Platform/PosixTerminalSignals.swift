@@ -35,10 +35,6 @@ public enum TerminalSignal {
         /// the window used to be.
         public static let windowChanged: Int32 = SIGWINCH
     #else
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83).
-        // Windows has no POSIX signals. The numbers exist so the API has the same
-        // shape on every OS; `ignoreSignal` returns nil there, so
-        // `TerminalProcess` forwards nothing and says so rather than pretending.
         public static let interrupt: Int32 = 2
         public static let terminate: Int32 = 15
         public static let hangUp: Int32 = 1
@@ -105,7 +101,6 @@ struct SignalDisposition: Sendable {
             signal(number, previous ?? SIG_DFL)
         }
     #else
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83).
         fileprivate init(number: Int32, previous: CSignalHandler?) { self.number = number }
         func restore() {}
     #endif
@@ -136,7 +131,6 @@ func isIgnorableSignal(_ number: Int32) -> Bool {
         guard number > 0, number < NSIG else { return false }
         return number != SIGKILL && number != SIGSTOP
     #else
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83).
         return false
     #endif
 }
@@ -163,7 +157,6 @@ func ignoreSignal(_ number: Int32) -> SignalDisposition? {
         let previous: CSignalHandler? = signal(number, SIG_IGN)
         return SignalDisposition(number: number, previous: previous)
     #else
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83).
         return nil
     #endif
 }
@@ -186,7 +179,6 @@ func installSignalHandler(_ number: Int32, _ handler: @escaping CSignalHandlerIn
         let previous: CSignalHandler? = signal(number, handler)
         return SignalDisposition(number: number, previous: previous)
     #else
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83).
         return nil
     #endif
 }

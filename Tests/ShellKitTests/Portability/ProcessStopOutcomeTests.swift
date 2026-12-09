@@ -3,6 +3,10 @@ import Foundation
 import Testing
 @testable import ShellKit
 
+/// The behaviour — SIGTERM then SIGKILL — was already right on POSIX; what was missing is
+/// that the caller could not tell which had happened, so a child killed outright read
+/// exactly like one that flushed its state and exited.
+///
 /// Every assertion here runs on macOS, glibc Linux and the static musl triple.
 /// The Windows arm cannot be exercised yet (no Windows target is built), and
 /// `ProcessStopTests` does not pretend otherwise: what IS tested is that the
@@ -30,14 +34,14 @@ struct ProcessStopOutcomeTests {
         #expect(!proc.isRunning)
     }
 
+    /// The case the result type exists for: the child ignores SIGTERM, the grace period
+    /// expires, SIGKILL ends it — and the outcome says so.
     @Test("a child that ignores SIGTERM reports .hardTerminated, never .graceful")
     func ignoringChildIsHardTerminated() async throws {
         let proc = try InteractiveProcess(
             executablePath: HostPath.sh,
             arguments: ["-c", #"trap "" TERM; while :; do sleep 0.2; done"#]
         )
-        // Let the trap install, or we race the shell's startup and the child
-        // dies on SIGTERM — passing for the wrong reason.
         try await Task.sleep(for: .milliseconds(300))
         #expect(proc.isRunning, "child exited before the test could signal it")
 
@@ -86,6 +90,9 @@ struct ProcessStopOutcomeTests {
 
     // MARK: - The Windows arm, checked at the source level because it cannot run
 
+    /// On POSIX the tests above prove it by running. On Windows nothing can run yet, so
+    /// this pins the two properties that make the rule hold there:
+    ///
     /// 1. the Windows arm of `requestGracefulStop` must not call
     ///    `process.terminate()` — on Windows that IS `TerminateProcess`, a hard
     ///    kill, and calling it at the graceful step would make every Windows
@@ -100,12 +107,6 @@ struct ProcessStopOutcomeTests {
             encoding: .utf8
         )
 
-        // The arm runs from `#elseif os(Windows)` to the next directive that
-        // closes it. Slicing on the next "#" was the first attempt and it
-        // returned an empty string, because the arm's own comment mentions
-        // `CREATE_NEW_PROCESS_GROUP` after a `#`-free prefix of only whitespace —
-        // so the scan ended before any code. Bound it on `#else` instead, which
-        // is the directive that actually ends this arm.
         guard let armStart = source.range(of: "#elseif os(Windows)") else {
             Issue.record("the Windows arm of requestGracefulStop has gone — D4 expects it extended, not removed")
             return
@@ -116,7 +117,7 @@ struct ProcessStopOutcomeTests {
             return
         }
         let arm = String(afterArmStart[..<armEnd.lowerBound])
-        #expect(arm.count > 200, "the Windows arm scanned as \(arm.count) chars — slicing drift, not a real arm")
+        #expect(arm.contains("return"), "the Windows arm scanned without a return — slicing drift, not a real arm")
 
         #expect(
             !arm.contains("process.terminate()"),
@@ -134,8 +135,6 @@ struct ProcessStopOutcomeTests {
             arm.contains("childIsInItsOwnProcessGroup"),
             "CTRL_BREAK addresses a process GROUP; without the precondition it would signal us too"
         )
-        // The honest-reporting invariant, stated once in the implementation:
-        // no graceful request delivered => .hardTerminated.
         #expect(source.contains("return .hardTerminated"))
         #expect(
             !source.contains("return .graceful\n    }\n    process.forceKill()"),

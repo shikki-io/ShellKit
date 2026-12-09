@@ -28,16 +28,11 @@ extension Process {
     /// it, so Foundation still reaps and reports it whenever it gets there.
     var kernelReportedExitStatus: Int32? {
         #if canImport(Glibc) || canImport(Musl)
-        guard isRunning else { return nil }  // Foundation already reaped it; the pid may be reused
+        guard isRunning else { return nil }
         var info = siginfo_t()
         guard waitid(P_PID, id_t(processIdentifier), &info, WEXITED | WNOHANG | WNOWAIT) == 0 else {
             return nil
         }
-        // Through Platform/: glibc and musl disagree on siginfo_t's LAYOUT, not
-        // just on whether it exists. `info._sifields._sigchld.si_pid` does not
-        // compile for musl, where the same datum is reached via
-        // `__si_fields.__si_common.__first.__piduid.si_pid` — `si_pid` is a C
-        // macro there and Swift cannot see it. One accessor, three spellings.
         return siginfoChildExit(info)?.status
         #else
         return nil
@@ -60,14 +55,18 @@ extension Process {
     /// Block until the child has exited and return its status.
     /// Linux: polls the kernel as well, because `waitUntilExit()` inherits the
     /// Foundation lag described above. Darwin and Windows: polls `isRunning`.
+    ///
+    /// Not `waitUntilExit()` on Darwin: it spins the CURRENT run loop, and
+    /// `DetachedProcess.exitCode()` calls this from a GCD worker thread, which has none.
+    /// Measured 2026-11-13 : the `DetachedProcessTests` xctest sat at 0% CPU in `exitCode()
+    /// -> waitForExit() -> waitUntilExit()` for 10 minutes and for 9 h 40 min, long after
+    /// the child had exited. Polling `isRunning` needs no run loop: Foundation's reaper
+    /// flips it from its own dispatch source.
     func waitForExit() -> Int32 {
         #if canImport(Glibc) || canImport(Musl)
         while true {
             if !isRunning { return terminationStatus }
             if let status = kernelReportedExitStatus {
-                // Exited but not yet reaped. Foundation normally reaps within
-                // milliseconds; give it that long so "exited" also means
-                // "reaped", but never wait on a descendant-delayed reap.
                 let patience = Date().addingTimeInterval(0.5)
                 while isRunning, Date() < patience { Thread.sleep(forTimeInterval: 0.005) }
                 return isRunning ? status : terminationStatus
@@ -106,16 +105,10 @@ extension Process {
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         hardKill(processIdentifier)
         #elseif os(Windows)
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
-        //
-        // `Process.processIdentifier` is the pid; the HANDLE Foundation holds
-        // is private, so the pid is re-opened for the one right we need.
         guard let handle = OpenProcess(DWORD(PROCESS_TERMINATE), false, DWORD(processIdentifier)) else {
-            return  // already gone, or not ours to kill
+            return
         }
         defer { _ = CloseHandle(handle) }
-        // Exit code 1: an exit status the caller reads as "killed", matching
-        // what a SIGKILLed child reports through Foundation on POSIX.
         _ = TerminateProcess(handle, UINT(1))
         #else
         terminate()

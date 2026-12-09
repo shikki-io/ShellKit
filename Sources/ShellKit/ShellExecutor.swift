@@ -68,7 +68,6 @@ public struct ShellStreamOptions: Sendable {
 
 // MARK: - ShellExecutorProtocol
 
-/// Runs a command and returns its result. Conformers implement ``run(_:cwd:env:timeout:stdin:)``.
 public protocol ShellExecutorProtocol: Sendable {
     /// Execute a command.
     ///
@@ -91,17 +90,53 @@ public protocol ShellExecutorProtocol: Sendable {
         stdin: Data?
     ) async throws -> ShellCommandResult
 
-    /// Execute a command, delivering stdout and stderr chunks as they arrive.
+    /// Execute a command, delivering stdout/stderr chunks AS THEY ARRIVE.
     ///
-    /// Same guarantees as ``run(_:cwd:env:timeout:stdin:)``: timeout, SIGTERM/SIGKILL escalation, concurrency cap.
+    /// Same guarantees as ``run(_:cwd:env:timeout:stdin:)`` — timeout,
+    /// SIGTERM/SIGKILL escalation, concurrency cap — plus live output, so a
+    /// caller that needs to re-emit a long-running process does not have to
+    /// drop to a raw `Process` and lose all of them.
+    ///
+    /// Sinks are called on a dispatch source thread and MUST be cheap: a slow
+    /// sink stalls the drain and re-introduces the pipe-deadlock class.
     func runStreaming(_ args: [String], options: ShellStreamOptions) async throws -> ShellCommandResult
 }
 
 // MARK: - Default conformance
 
 extension ShellExecutorProtocol {
-    /// Ignores the sinks and delegates to ``run(_:cwd:env:timeout:stdin:)``, so a conformer
-    /// that does not stream still compiles and returns the same result.
+
+    /// Default: ignore the sinks and delegate to ``run(_:cwd:env:timeout:stdin:)``.
+    ///
+    ///  TimedShellExecutor.run -> runStreaming(… sinks: nil)
+    ///  ShellExecutorProtocol.runStreaming -> run(…) ← here
+    ///
+    /// The directions differ because the PRIMITIVE differs. In
+    /// `TimedShellExecutor`, streaming is the general case and `run` is the
+    /// specialisation with no sinks, so `run` delegates down to it.
+    ///
+    /// In this extension there is no streaming implementation to delegate to —
+    /// the conformer supplied only `run`. Delegating to `runStreaming` here
+    /// would call THIS default again and **recurse until the stack dies**.
+    /// `run` stays the single bare requirement precisely so that fallback
+    /// always terminates.
+    ///
+    /// The same reason rules out giving `run` a default that calls
+    /// `runStreaming`: a conformer implementing NEITHER would compile and then
+    /// recurse at runtime, and the compiler could not catch it. One required
+    /// primitive, one direction of fallback.
+    ///
+    /// WHY A DEFAULT AND NOT A BARE REQUIREMENT. Adding `runStreaming` to the
+    /// protocol is a SOURCE-BREAKING change for every existing conformer, and
+    /// the fleet has several — `ParityStubExecutor`, `StubShellExecutor`,
+    /// `StubResolvedBinaryExecutor` and others, all test doubles in shikki.
+    /// Every one of them would have stopped compiling on a `from: "0.1.0"`
+    /// dependency, i.e. a version range they already accept: a breaking change
+    /// delivered silently inside a permitted range.
+    ///
+    /// With this default a conformer keeps compiling and simply does not
+    /// stream — correct for a test double, which has no live output to emit.
+    /// `TimedShellExecutor` overrides it with the real implementation.
     public func runStreaming(_ args: [String], options: ShellStreamOptions) async throws -> ShellCommandResult {
         try await run(args, cwd: options.cwd, env: options.env, timeout: options.timeout, stdin: options.stdin)
     }

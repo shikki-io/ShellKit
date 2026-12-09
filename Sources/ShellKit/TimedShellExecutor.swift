@@ -12,15 +12,15 @@ import Foundation
 
 // MARK: - TimedShellExecutor
 
-// Canonical async shell executor for the shikki CLI.
-//
-// Root causes addressed (per @t-completeness audit 2026-05-29/30):
-
 public actor TimedShellExecutor: ShellExecutorProtocol {
     /// SIGKILL grace period after SIGTERM. 1 second is sufficient for
     /// well-behaved processes; D-state processes are killed forcibly by SIGKILL.
     static let sigtermGracePeriod: TimeInterval = 1.0
 
+    /// post-exit pipe-drain grace. After the child exits, its buffered output flushes
+    /// within milliseconds; anything later can only come from a grandchild that inherited
+    /// the write-end. 2 s is generous for flush and keeps a daemonized holder from hanging
+    /// the caller forever.
     static let drainGracePeriod: TimeInterval = 2.0
 
     private let semaphore: AsyncSemaphore
@@ -37,13 +37,11 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
     /// Execute a command and return its full output at exit.
     ///
-    /// This IS ``runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)``
-    /// with no sinks — one implementation, not two. Review on PR #3: *"Did
-    /// it's implementation cannot call itself the streaming implementation?
-    /// Do be DRY?"* Correct: the first draft duplicated the permit
-    /// acquisition, the detached signal and the cancellation handler in both
-    /// methods, which is two copies of the concurrency contract that would
-    /// have had to be kept in step by hand.
+    /// This IS ``runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` with no sinks —
+    /// one implementation, not two. Do be DRY?"* Correct: the first draft duplicated the
+    /// permit acquisition, the detached signal and the cancellation handler in both
+    /// methods, which is two copies of the concurrency contract that would have had to be
+    /// kept in step by hand.
     ///
     /// To receive live output as chunks arrive, call ``runStreaming`` directly
     /// (via the `ShellExecutorProtocol` reference), or use the convenience
@@ -97,6 +95,12 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
     /// Execute a command, delivering stdout/stderr chunks AS THEY ARRIVE.
     ///
+    /// WHY THIS EXISTS. `run` accumulates and returns everything at exit, so any caller
+    /// needing live output had to bypass this executor with a raw `Process` — losing the
+    /// timeout, the SIGTERM/SIGKILL escalation, the concurrency cap and the pipe-deadlock
+    /// fixes that live here. kagami's `GoScopeRunner` says so in a comment and names this
+    /// API as the fix:
+    ///
     ///   "It CANNOT migrate to ShellKit.TimedShellExecutor yet — that API
     ///    buffers stdout until exit (no streaming callback), which would
     ///    silence a 30s go-test run and kill the live -json re-emit. The
@@ -106,6 +110,13 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// to hand them on. So this is the same code path as `run`, with a sink —
     /// not a second execution mechanism. The full output is still returned, so
     /// a caller can stream AND keep the buffer.
+    ///
+    /// - Parameters:
+    ///   - onStdout: called on a dispatch source thread per chunk. Must be
+    ///     cheap and non-blocking: a slow sink stalls the drain, which is what
+    ///     re-introduces the pipe-deadlock class . Buffer and hand off.
+    ///   - onStderr: same contract for stderr.
+    ///   - onSpawn: called once with the child's pid, after it launched and before it is awaited.
     public func runStreaming(
         _ args: [String],
         cwd: String? = nil,
@@ -158,6 +169,22 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// `WorkspaceTopologyBuilder:467` is the measured site. With
     /// `deadline: .unbounded` that leak has no end at all, which is why the two
     /// ship together. See `RunCancellationTests`.
+    ///
+    /// - Parameters:
+    ///   - deadline: ``ShellDeadline/after(_:)`` for a real limit,
+    ///     ``ShellDeadline/unbounded`` for a run that ends when the work does.
+    ///     `unbounded` removes the deadline and nothing else — the drain, the
+    ///     cap, the `FD_CLOEXEC` fix and the cancellation ladder all stand.
+    ///   - stop: a stop button to hold while the run is in flight. Press it from
+    ///     `onStdout` to end the child the moment you have what you came for.
+    ///   - onStdout: called on a dispatch source thread per chunk. Must be cheap
+    ///     and non-blocking: a slow sink stalls the drain, which is what
+    ///     re-introduces the pipe-deadlock class . Buffer and hand off.
+    ///     ``ProcessStopRequest/stop()`` is safe to call from here — it is
+    ///     non-blocking by contract for exactly this reason.
+    ///   - onStderr: same contract for stderr.
+    ///   - onSpawn: called once with the child's pid, after it launched and
+    ///     before it is awaited.
     public func runStreaming(
         _ args: [String],
         cwd: String? = nil,
@@ -170,12 +197,9 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
         await semaphore.wait()
-        let semaphore = self.semaphore // capture by value — no self. in closure
+        let semaphore = self.semaphore
         defer { Task.detached { await semaphore.signal() } }
 
-        // One request governs this child whether or not the caller wanted a
-        // handle: `onCancel` needs something to press, and it cannot reach into
-        // `spawnAndWait`'s frame for the `Process` itself.
         let request = stop ?? ProcessStopRequest()
 
         return try await withTaskCancellationHandler {
@@ -189,19 +213,16 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
                 onSpawn: onSpawn
             )
         } onCancel: {
-            // THE FIX. This body was empty, and the comment in it said the
-            // timeout task inside `spawnAndWait` would SIGKILL the child — which
-            // it does, at the deadline, which may be minutes away or (since
-            // 0.11.0) never. `stop()` is non-blocking by contract, which is what
-            // makes it legal here: `onCancel` runs synchronously on whichever
-            // thread cancelled the task, and blocking it for the grace period
-            // would park that thread.
             request.stopForCancellation()
         }
     }
 
     /// Execute a command with an explicit ``ShellDeadline`` — including none —
     /// and return its full output at exit.
+    ///
+    /// `swift build` on a cold cache, `notarytool --wait`, an MLX inference — each of those
+    /// had to invent a `timeout:` to use this executor at all, and an invented number is a
+    /// SIGKILL waiting for a loaded machine.
     ///
     /// ```swift
     /// let build = try await executor.run(
@@ -228,6 +249,15 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
     /// How `args` are launched: an ABSOLUTE `args[0]` is exec'd directly; a
     /// bare name goes through `/usr/bin/env` for the PATH lookup.
+    ///
+    /// Why the distinction matters: `/usr/bin/env` is a SIP-restricted binary, and the
+    /// kernel strips every `DYLD_*` variable from a restricted process's environment — so a
+    /// child launched THROUGH it can never receive `DYLD_FRAMEWORK_PATH` /
+    /// `DYLD_LIBRARY_PATH`, whatever `env` said. Measured 2026-09-25 (kagami, ):
+    /// `swiftpm-testing-helper` exec'd directly with those two variables ran 29 events; the
+    /// same argv through `/usr/bin/env` died in dlopen(XCTest.framework), exit 133. A
+    /// caller that resolved its executable to an absolute path gets exactly the exec it
+    /// asked for.
     public struct LaunchPlan: Equatable, Sendable {
         public let executable: String
         public let arguments: [String]
@@ -245,7 +275,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     public static func launchPlan(for args: [String]) -> LaunchPlan {
         guard let first = args.first, PlatformPaths.isAbsolute(first) else {
             #if os(Windows)
-            // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
             guard let first = args.first, !first.isEmpty else {
                 return LaunchPlan(executable: "", arguments: args)
             }
@@ -258,6 +287,21 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         return LaunchPlan(executable: first, arguments: Array(args.dropFirst()))
     }
 
+    /// `@concurrent`, and on this package it is the one annotation that changes behaviour
+    /// rather than documenting it.
+    ///
+    /// `spawnAndWait` is a STATIC member of `TimedShellExecutor`, so it is nonisolated even
+    /// though the actor's own `run`/`runStreaming` are not. Under 6.2's
+    /// `NonisolatedNonsendingByDefault` a nonisolated `async` function runs on its CALLER's
+    /// executor — and the caller here is `runStreaming` at line ~235, an actor-isolated
+    /// method. So without this attribute the whole spawn would move ONTO the
+    /// `TimedShellExecutor` actor's serial executor: `Pipe()` twice, the `FD_CLOEXEC` loop,
+    /// `posix_spawn`, and the task group that drains both pipes while waiting. That is the
+    /// actor this type uses to hand out `AsyncSemaphore` permits, and `maxConcurrent`
+    /// (default 4) exists to keep FOUR children genuinely in flight — the GCD-starvation
+    /// fix named at the top of this file. Serialising the spawns onto the permit-granting
+    /// actor is exactly the regression that cap was built to prevent, so `@concurrent` here
+    /// keeps 6.0's executor behaviour, which is the behaviour the fix measured.
     @concurrent
     static func spawnAndWait(
         _ spec: ChildSpec,
@@ -316,26 +360,17 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         drainGraceTask.cancel()
         let duration = Date().timeIntervalSince(start)
 
-        // Detect timeout: the watchdog recorded its limit before the process
-        // exited. Checked AFTER the drain, so the output a timed-out child had
-        // already produced is collected rather than abandoned mid-flush — the
-        // one reason this is not inside `launchAndAwaitExit`.
         if let limit = exit.firedLimit {
             throw ShellError.timeout(args: args, limit: limit)
         }
 
-        // A cancelled run reports the cancellation, not a result it did not
-        // finish. The child is already stopped by now — `onCancel` saw to that —
-        // so returning a `ShellCommandResult` here would hand the caller a
-        // partial buffer and an exit code that is really "killed by SIGTERM",
-        // dressed as the answer to the question they stopped asking. This is
-        // AFTER the timeout check on purpose: a deadline that fired is a more
-        // specific fact than the cancellation it then caused.
         try Task.checkCancellation()
 
         return ShellCommandResult(exitCode: exitCode, stdout: stdout, stderr: stderr, duration: duration)
     }
 }
+
+// MARK: - PipeDrain
 
 /// Handler-based pipe accumulator with a force-finish escape hatch.
 ///
@@ -345,10 +380,11 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 /// EOF (empty `availableData`) finishes naturally; `forceFinish()` finishes
 /// with whatever accumulated.
 ///
-/// It used to be `private final class PipeDrain: @unchecked Sendable` with an
-/// `NSLock` guarding `buffer`, `finished`, `pump` **and a stored
-/// `CheckedContinuation<Data, Never>`**. That last one is the sharp edge the
-/// operator's rule is pointed at, and it is not a style question:
+/// ## Why this is an actor
+///
+/// It used to be `private final class PipeDrain: @unchecked Sendable` with an `NSLock`
+/// guarding `buffer`, `finished`, `pump` **and a stored `CheckedContinuation<Data,
+/// Never>`**.
 ///
 ///   * resume it twice and the process **traps** at runtime;
 ///   * resume it zero times and the caller **hangs forever**;
@@ -389,16 +425,13 @@ actor PipeDrain {
         let (stream, ingress) = AsyncStream<Data>.makeStream(of: Data.self, bufferingPolicy: .unbounded)
         self.stream = stream
         self.ingress = ingress
-        // Both closures capture ONLY `Sendable` values — the continuation and
-        // the caller's `@Sendable` sink. Capturing `self` here would make the
-        // pump's synchronous callback reach an actor, which is the `Task { }`
         self.pump = PipePump(
             handle: handle,
             onChunk: { chunk in
                 ingress.yield(chunk)
                 onChunk?(chunk)
             },
-            onEnd: { ingress.finish() }  // EOF — all write-ends closed.
+            onEnd: { ingress.finish() }
         )
         pump.start()
     }
@@ -418,7 +451,6 @@ actor PipeDrain {
         if let accumulation {
             return await accumulation.value
         }
-        // `self` is an actor, so this captures a `Sendable` value only.
         let task = Task { await self.accumulate() }
         accumulation = task
         return await task.value

@@ -1,15 +1,7 @@
+//
 //  ProcessStop.swift
 //  ShellKit
 //
-//      1. Same API on every OS.
-//      2. Windows: CTRL_BREAK when the child is a console process in its own
-//         process group; otherwise TerminateProcess. Nothing is faked.
-//      3. The RESULT TYPE carries the truth: it distinguishes hard-terminated
-//         from graceful and NEVER labels a hard kill graceful. This is the
-//         load-bearing half — the contract is honest reporting, not uniform
-//         behaviour.
-//      4. macOS/Linux: graceful is Foundation.Process.terminate() (SIGTERM),
-//         then SIGKILL after the deadline.
 
 import Foundation
 
@@ -61,24 +53,9 @@ public enum ProcessStopOutcome: String, Sendable, Equatable, CustomStringConvert
 @discardableResult
 func requestGracefulStop(_ process: Process) -> Bool {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        // SIGTERM. Catchable and ignorable, which is exactly what makes it
-        // graceful — and exactly why the escalation below has to exist.
         process.terminate()
         return true
     #elseif os(Windows)
-        // STATUS: compiles by inspection, unproven — no Windows target is built
-        // yet (backlog afb8cd83, and #19 ships its own branches the same way).
-        //
-        // CTRL_BREAK only reaches a child in its OWN process group. Foundation's
-        // `Process` does not pass CREATE_NEW_PROCESS_GROUP and exposes no hook
-        // to, so `childIsInItsOwnProcessGroup` is false today and this returns
-        // false — meaning "no graceful mechanism available", which is the honest
-        // answer rather than a signal fired at our own group. Sending
-        // CTRL_BREAK to group 0 would signal THIS process too.
-        //
-        // When the spawn gains CREATE_NEW_PROCESS_GROUP, this path starts
-        // working with no change at any call site. That is the point of putting
-        // it here.
         guard childIsInItsOwnProcessGroup(process) else { return false }
         return GenerateConsoleCtrlEvent(DWORD(CTRL_BREAK_EVENT), DWORD(process.processIdentifier))
     #else
@@ -127,17 +104,7 @@ func stopProcess(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0
         if process.hasExited { return .graceful }
     }
 
-    // Either the grace period expired, or this platform had nothing graceful to
-    // send. Both end the same way, and both report `.hardTerminated` — a
-    // platform without a polite option does not get to call the result polite.
     process.forceKill()
-    // Wait for the kill to become observable before returning. SIGKILL is
-    // immediate but REAPING is not, and `isRunning` reports an unreaped zombie
-    // as running — so a caller that checks `isRunning` right after this returns
-    // would race, and on Linux would lose (corelibs-foundation reports a zombie
-    // as running until it reaps). Returning `.hardTerminated` while the child
-    // still looks alive makes the outcome unfalsifiable, which is the one thing
-    // this type exists to prevent.
     awaitExitObservable(process, poll: poll)
     return .hardTerminated
 }
@@ -171,8 +138,10 @@ private func awaitExitObservableAsync(_ process: Process, poll: TimeInterval) as
 /// bodies are deliberately near-identical; the difference that matters is the
 /// one word `await`.
 ///
-/// Not `@concurrent`: the `Process` belongs to the caller and the loop only suspends.
-/// Its one call site sits under a `@concurrent` parent.
+/// not `@concurrent`, for the reason `launchAndAwaitExit` records: the `Process` is the
+/// caller's, and this poll loop suspends on `Task.sleep` between two cheap `hasExited`
+/// checks rather than occupying the executor it runs on. Its only call site is inside
+/// `launchAndAwaitExit`, under a `@concurrent` parent.
 func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0.05) async -> ProcessStopOutcome {
     guard !process.hasExited else { return .alreadyExited }
 
@@ -187,8 +156,6 @@ func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterva
     }
 
     process.forceKill()
-    // Same reason as the synchronous ladder: reaping lags the kill, so return
-    // only once the outcome is observable.
     await awaitExitObservableAsync(process, poll: poll)
     return .hardTerminated
 }

@@ -3,6 +3,11 @@ import Testing
 
 @testable import ShellKit
 
+/// `PlatformPaths` exists because the Windows port () found path spellings hardcoded in
+/// three places: a `/` prefix standing for "absolute", a `:` standing for the `PATH`
+/// separator, and a `/` joining a directory to a name. None of the three is right on
+/// Windows.
+///
 /// What these tests can and cannot prove, stated plainly: the suite runs on
 /// macOS and on Linux, so they pin the POSIX side and they pin that the
 /// refactor did not change it. The `os(Windows)` branches are compiled out
@@ -21,7 +26,6 @@ struct PlatformPathsTests {
         #expect(PlatformPaths.pathSeparator == "\\")
         #expect(PlatformPaths.searchPathSeparator == ";")
         #else
-        // The definition's own test: the expected value IS the literal.
         #expect(PlatformPaths.pathSeparator == "/") // swiftlint:disable:this hardcoded_path_construction
         #expect(PlatformPaths.searchPathSeparator == ":")
         #endif
@@ -63,9 +67,9 @@ struct PlatformPathsTests {
         let suffixes = PlatformPaths.executableSuffixes()
         #expect(suffixes.first?.isEmpty == true)
         #if os(Windows)
-        #expect(suffixes.count > 1)  // PATHEXT, or the documented default
+        #expect(suffixes.count > 1)
         #else
-        #expect(suffixes == [""])    // mode bits decide; there is no suffix
+        #expect(suffixes == [""])
         #endif
     }
 
@@ -83,7 +87,6 @@ struct PlatformPathsTests {
         #expect(ExecutableResolver.resolve(HostPath.sh) == HostPath.sh)
         #expect(ExecutableResolver.resolve("definitely-not-a-binary-2026", searchPath: "/bin:/usr/bin") == nil)
         #expect(ExecutableResolver.resolve("/nonexistent/binary") == nil)
-        // An empty search path searches nothing — the pre-refactor contract.
         #expect(ExecutableResolver.resolve("sh", searchPath: nil) == nil)
         #endif
     }

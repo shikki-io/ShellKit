@@ -1,5 +1,7 @@
+//
 //  TerminalProcess.swift
 //  ShellKit
+//
 
 import CoreKit
 import Foundation
@@ -66,12 +68,6 @@ public enum TerminalAttachment: Sendable {
     func apply(to process: Process) {
         switch self {
         case .inherited:
-            // Left nil ON PURPOSE, and this is the whole mechanism: Foundation
-            // inherits the parent's stdin/stdout/stderr for a nil
-            // `standardInput`/`standardOutput`/`standardError`. Assigning
-            // `FileHandle.standardOutput` instead would hand Foundation a
-            // process-wide singleton whose lifetime we do not own, to get a
-            // result we already have.
             break
         case .handles(let stdin, let stdout, let stderr):
             process.standardInput = stdin ?? FileHandle.nullDevice
@@ -96,6 +92,11 @@ public enum TerminalAttachment: Sendable {
 /// `onSpawn` for the pid, or a ``ProcessStopRequest`` to stop it from outside.
 ///
 /// ## No concurrency cap, deliberately
+///
+/// ``TimedShellExecutor`` caps parallel children at 4 to keep GCD's thread usage below its
+/// soft limit . This has no cap: only one child can meaningfully own a terminal at a time,
+/// and queueing a `tmux attach` behind three captured `git` calls would hang the operator's
+/// screen on unrelated work.
 ///
 /// ## Example
 ///
@@ -130,8 +131,13 @@ public enum TerminalProcess {
     ///   `CancellationError` when the task is cancelled. In all three the child
     ///   is stopped first.
     ///
-    /// `@concurrent`: a nonisolated static would otherwise run on the caller's actor.
-    /// Spawning there would change process-wide signal state and block that actor.
+    /// `@concurrent`. A static member of an `enum` is nonisolated, so under 6.2's
+    /// `NonisolatedNonsendingByDefault` this body would run on the caller's executor. A
+    /// `@MainActor` caller would then perform `posix_spawn`, install the `sigaction`
+    /// dispositions through ``SignalForwarder`` — a PROCESS-WIDE change — and hold the main
+    /// actor for as long as the child owns the terminal, which for the interactive child
+    /// this type exists to run is unbounded. The inheritance this type grants is of file
+    /// descriptors, never of the caller's actor.
     @concurrent
     public static func run(
         _ args: [String],
@@ -147,14 +153,10 @@ public enum TerminalProcess {
         let process = makeChildProcess(ChildSpec(args: args, cwd: cwd, env: env))
         attachment.apply(to: process)
 
-        // One request governs this child whether or not the caller wanted a
-        // handle: cancellation needs something to press.
         let request = stop ?? ProcessStopRequest()
         let pid = LockedState<Int32?>(nil)
         let forwarder = SignalForwarder(signals: forwardedSignals, pid: pid)
 
-        // On EVERY path out, including a throw: leaving SIG_IGN behind would
-        // make this process deaf to Ctrl-C for the rest of its life.
         defer { forwarder.remove() }
 
         let exit = try await withTaskCancellationHandler {
@@ -165,10 +167,6 @@ public enum TerminalProcess {
                 stop: request,
                 onSpawn: { spawnedPid in
                     pid.withLock { $0 = spawnedPid }
-                    // AFTER the spawn, never before: an ignored disposition is
-                    // INHERITED across exec, so installing first would hand the
-                    // child a process that cannot be Ctrl-C'd. Measured; see
-                    // `SignalForwarder`.
                     forwarder.install()
                     onSpawn?(spawnedPid)
                 }
@@ -186,10 +184,6 @@ public enum TerminalProcess {
         if let limit = exit.firedLimit {
             throw ShellError.timeout(args: args, limit: limit)
         }
-        // A cancelled run reports the cancellation rather than an exit code that
-        // is really "killed by SIGTERM". Ordered after the deadline check for
-        // the reason `spawnAndWait` gives: a limit that fired is the more
-        // specific fact.
         try Task.checkCancellation()
 
         return result
