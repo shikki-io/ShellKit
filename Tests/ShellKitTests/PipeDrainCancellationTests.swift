@@ -4,8 +4,6 @@ import XCTest
 
 // MARK: - PipeDrainCancellationTests
 //
-// Acceptance for review thread r4738033569. The operator's words:
-//
 //   *"because this is concurrency, a test that exercises the continuation path
 //    under cancellation — a type that compiles is not a type that cannot
 //    double-resume."*

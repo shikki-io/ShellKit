@@ -1,17 +1,8 @@
-//
 //  ChildWait.swift
 //  ShellKit
 //
 //  Launch a child and await its exit: the deadline ladder, the stop request, the
 //  double-resume guard and the Linux kernel-status race, in ONE place.
-//
-//  Extracted from `TimedShellExecutor.spawnAndWait` in 0.11.0 because
-//  `TerminalProcess` needs every one of those and needs NO pipes — and the rule
-//  for this release is to reuse the spawn core rather than grow a second
-//  pipeline. Before the extraction, the only way to get the W1.3 kqueue fix, the
-//  W1.4 drain grace and the SIGTERM→SIGKILL escalation was to also accept pipes
-//  you did not want, which is precisely why thirteen sites in shikki#2027
-//  hand-rolled `Process()` instead.
 //
 //  What stays with the CALLER, because it differs by run shape:
 //    * the streams — pipes drained concurrently (TimedShellExecutor), a file or
@@ -21,7 +12,6 @@
 //      throws `ShellError.timeout`, a terminal run has nothing to drain;
 //    * where `Task.checkCancellation()` goes, which is an ordering decision each
 //      caller documents at its own return.
-//
 
 import CoreKit
 import Foundation
@@ -58,13 +48,8 @@ struct ChildExit: Sendable {
 ///   fired is REPORTED, not thrown — see ``ChildExit/firedLimit`` — because the
 ///   captured path must finish draining before it decides.
 ///
-/// SPEC 4179a346 BR-62-03 — deliberately NOT `@concurrent`, although it is this
-/// function that calls `process.run()`. Its `process` parameter is a
-/// non-`Sendable` `Process` that the caller keeps using afterwards, so an
-/// explicit hop here would have to send a value that is in the caller's region.
-/// It does not need one: both call sites — `TimedShellExecutor.spawnAndWait` and
-/// `TerminalProcess.run` — are `@concurrent`, so this frame inherits the
-/// concurrent executor from them and never reaches a caller's actor.
+/// Not `@concurrent`: `process` is non-`Sendable` and the caller keeps using it.
+/// Both callers are `@concurrent`, so this frame never runs on a caller's actor.
 func launchAndAwaitExit(
     _ process: Process,
     args: [String],
@@ -78,19 +63,6 @@ func launchAndAwaitExit(
     // has reclaimed may already belong to somebody else.
     defer { stop.detach() }
 
-    // W1.3 fix: set terminationHandler BEFORE process.run() so that child-exit
-    // can never be missed regardless of timing (NSTask registers the kqueue
-    // EVFILT_PROC/NOTE_EXIT subscription internally when the handler is set,
-    // before posix_spawn is called). The old `Task.detached { waitUntilExit() }`
-    // pattern subscribed to kqueue AFTER posix_spawn returned — fast children
-    // (e.g. `git rev-parse`, `/usr/bin/true`) could exit in that window and the
-    // notification was never delivered → infinite block.
-    //
-    // Guard against double-resume: terminationHandler can fire in a narrow
-    // window even if process.run() throws synchronously on some error paths
-    // (review threads r4738026059 / r4738033569). The CAS runs under one
-    // acquisition — `withLock` is what makes "resume exactly once" atomic with
-    // the flag recording it.
     let resumedBox = LockedState(false)
 
     // The limit that fired, written by the watchdog and read by the caller.
@@ -107,20 +79,12 @@ func launchAndAwaitExit(
     // rather than a watchdog with a very large number in it. That is the
     // difference between "no deadline" and "a deadline nobody chose", and it is
     // the whole point of `ShellDeadline`.
-    //
-    // posix_spawn itself can block under extreme load (H1 fix): the watchdog is
-    // launched before the continuation is awaited, so it covers the spawn too.
     let timeoutTask: Task<Void, Error>? = deadline.seconds.map { limit in
         Task {
             try await Task.sleep(nanoseconds: UInt64(max(0, limit) * 1_000_000_000))
             // SIGKILL causes NSTask to invoke terminationHandler, which resumes
             // the continuation — no explicit continuation.resume() needed here.
             firedLimit.withLock { $0 = limit }
-            // The async ladder (operator decision D4): graceful request, grace
-            // period, escalate — and it reports which happened. `Thread.sleep`
-            // here would park a cooperative thread, so this is the `await`
-            // variant, not the synchronous one wrapped in a Task.
-            //
             // The outcome is not surfaced to the caller: a timeout is already
             // reported as `ShellError.timeout`, and widening that error to carry
             // the stop outcome is a public API change that belongs with the

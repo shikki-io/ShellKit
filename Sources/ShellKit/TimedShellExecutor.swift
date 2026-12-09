@@ -12,40 +12,15 @@ import Foundation
 
 // MARK: - TimedShellExecutor
 
-//
 // Canonical async shell executor for the shikki CLI.
 //
 // Root causes addressed (per @t-completeness audit 2026-05-29/30):
-//
-//   H6 — Pipe deadlock: `waitUntilExit()` before `readDataToEndOfFile()`.
-//         Fix: stdout/stderr drained by child Tasks IN PARALLEL with wait.
-//
-//   H7 — GCD starvation: 134 sequential `waitUntilExit()` exhaust GCD's
-//         64-thread soft limit. Fix: `AsyncSemaphore` caps concurrency at
-//         `maxConcurrent` (default 4).
-//
-//   H2 — `resolveRepoPath()` unguarded: zero timeout guard.
-//         Fix: all callers use TimedShellExecutor which has a hard timeout.
-//
-//   H1/H3 — posix_spawn blocking + SIGTERM ignored: timeout wraps the
-//            ENTIRE spawn+wait block; SIGTERM → 1s grace → SIGKILL escalation.
-//
-//   W1.3 — NSTask kqueue EVFILT_PROC race: `Task.detached { waitUntilExit() }`
-//           subscribes to kqueue AFTER posix_spawn returns. Fast children (e.g.
-//           `git rev-parse`, `/usr/bin/true`) can exit in the gap → notification
-//           missed → infinite block. Fix: use `terminationHandler` (set on the
-//           Process object BEFORE proc.run()) which is wired at spawn time by
-//           NSTask internally, so exit can never be missed regardless of timing.
 
 public actor TimedShellExecutor: ShellExecutorProtocol {
     /// SIGKILL grace period after SIGTERM. 1 second is sufficient for
     /// well-behaved processes; D-state processes are killed forcibly by SIGKILL.
     static let sigtermGracePeriod: TimeInterval = 1.0
 
-    /// W1.4 — post-exit pipe-drain grace. After the child exits, its buffered
-    /// output flushes within milliseconds; anything later can only come from a
-    /// grandchild that inherited the write-end. 2 s is generous for flush and
-    /// keeps a daemonized holder from hanging the caller forever.
     static let drainGracePeriod: TimeInterval = 2.0
 
     private let semaphore: AsyncSemaphore
@@ -122,12 +97,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
     /// Execute a command, delivering stdout/stderr chunks AS THEY ARRIVE.
     ///
-    /// WHY THIS EXISTS. `run` accumulates and returns everything at exit, so
-    /// any caller needing live output had to bypass this executor with a raw
-    /// `Process` — losing the timeout, the SIGTERM/SIGKILL escalation, the
-    /// concurrency cap and the H6 pipe-deadlock fixes that live here. kagami's
-    /// `GoScopeRunner` says so in a comment and names this API as the fix:
-    ///
     ///   "It CANNOT migrate to ShellKit.TimedShellExecutor yet — that API
     ///    buffers stdout until exit (no streaming callback), which would
     ///    silence a 30s go-test run and kill the live -json re-emit. The
@@ -137,13 +106,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// to hand them on. So this is the same code path as `run`, with a sink —
     /// not a second execution mechanism. The full output is still returned, so
     /// a caller can stream AND keep the buffer.
-    ///
-    /// - Parameters:
-    ///   - onStdout: called on a dispatch source thread per chunk. Must be
-    ///     cheap and non-blocking: a slow sink stalls the drain, which is what
-    ///     re-introduces the pipe-deadlock class (H6). Buffer and hand off.
-    ///   - onStderr: same contract for stderr.
-    ///   - onSpawn: called once with the child's pid, after it launched and before it is awaited.
     public func runStreaming(
         _ args: [String],
         cwd: String? = nil,
@@ -188,22 +150,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// `WorkspaceTopologyBuilder:467` is the measured site. With
     /// `deadline: .unbounded` that leak has no end at all, which is why the two
     /// ship together. See `RunCancellationTests`.
-    ///
-    /// - Parameters:
-    ///   - deadline: ``ShellDeadline/after(_:)`` for a real limit,
-    ///     ``ShellDeadline/unbounded`` for a run that ends when the work does.
-    ///     `unbounded` removes the deadline and nothing else — the drain, the
-    ///     cap, the `FD_CLOEXEC` fix and the cancellation ladder all stand.
-    ///   - stop: a stop button to hold while the run is in flight. Press it from
-    ///     `onStdout` to end the child the moment you have what you came for.
-    ///   - onStdout: called on a dispatch source thread per chunk. Must be cheap
-    ///     and non-blocking: a slow sink stalls the drain, which is what
-    ///     re-introduces the pipe-deadlock class (H6). Buffer and hand off.
-    ///     ``ProcessStopRequest/stop()`` is safe to call from here — it is
-    ///     non-blocking by contract for exactly this reason.
-    ///   - onStderr: same contract for stderr.
-    ///   - onSpawn: called once with the child's pid, after it launched and
-    ///     before it is awaited.
     public func runStreaming(
         _ args: [String],
         cwd: String? = nil,
@@ -215,14 +161,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         onStderr: (@Sendable (Data) -> Void)? = nil,
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
-        // Acquire permit — suspends here if concurrency cap is reached (H7 fix).
         await semaphore.wait()
-        // W1.1 fix: Task.detached avoids actor-mailbox starvation.
-        // Under load the actor mailbox queues deeply; a Task { await self.semaphore.signal() }
-        // inherits actor isolation and joins the mailbox queue — it may never execute
-        // while all cooperative threads are IDLE waiting on blocked semaphore.wait() calls.
-        // Task.detached runs on the cooperative pool without actor isolation, so signal()
-        // fires immediately after the subprocess exits, regardless of mailbox depth.
         let semaphore = self.semaphore // capture by value — no self. in closure
         defer { Task.detached { await semaphore.signal() } }
 
@@ -256,14 +195,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// Execute a command with an explicit ``ShellDeadline`` — including none —
     /// and return its full output at exit.
     ///
-    /// The captured counterpart of
-    /// ``runStreaming(_:cwd:env:deadline:stdin:stop:onStdout:onStderr:onSpawn:)``,
-    /// and the shape the ten "no wrapper fits" sites in shikki#2027 were
-    /// missing: a run that takes as long as it legitimately takes. `swift build`
-    /// on a cold cache, `notarytool --wait`, an MLX inference — each of those had
-    /// to invent a `timeout:` to use this executor at all, and an invented
-    /// number is a SIGKILL waiting for a loaded machine.
-    ///
     /// ```swift
     /// let build = try await executor.run(
     ///     ["swift", "build"], cwd: repo, deadline: .unbounded, stop: stop
@@ -289,16 +220,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
     /// How `args` are launched: an ABSOLUTE `args[0]` is exec'd directly; a
     /// bare name goes through `/usr/bin/env` for the PATH lookup.
-    ///
-    /// Why the distinction matters: `/usr/bin/env` is a SIP-restricted binary,
-    /// and the kernel strips every `DYLD_*` variable from a restricted
-    /// process's environment — so a child launched THROUGH it can never
-    /// receive `DYLD_FRAMEWORK_PATH` / `DYLD_LIBRARY_PATH`, whatever `env`
-    /// said. Measured 2026-09-25 (kagami, spec 6d5f3f5e W2):
-    /// `swiftpm-testing-helper` exec'd directly with those two variables ran
-    /// 29 events; the same argv through `/usr/bin/env` died in
-    /// dlopen(XCTest.framework), exit 133. A caller that resolved its
-    /// executable to an absolute path gets exactly the exec it asked for.
     public struct LaunchPlan: Equatable, Sendable {
         public let executable: String
         public let arguments: [String]
@@ -329,23 +250,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         return LaunchPlan(executable: first, arguments: Array(args.dropFirst()))
     }
 
-    /// SPEC 4179a346 BR-62-03 — `@concurrent`, and on this package it is the one
-    /// annotation that changes behaviour rather than documenting it.
-    ///
-    /// `spawnAndWait` is a STATIC member of `TimedShellExecutor`, so it is
-    /// nonisolated even though the actor's own `run`/`runStreaming` are not.
-    /// Under 6.2's `NonisolatedNonsendingByDefault` a nonisolated `async`
-    /// function runs on its CALLER's executor — and the caller here is
-    /// `runStreaming` at line ~235, an actor-isolated method. So without this
-    /// attribute the whole spawn would move ONTO the `TimedShellExecutor`
-    /// actor's serial executor: `Pipe()` twice, the `FD_CLOEXEC` loop,
-    /// `posix_spawn`, and the task group that drains both pipes while waiting.
-    /// That is the actor this type uses to hand out `AsyncSemaphore` permits,
-    /// and `maxConcurrent` (default 4) exists to keep FOUR children genuinely
-    /// in flight — the H7 GCD-starvation fix named at the top of this file.
-    /// Serialising the spawns onto the permit-granting actor is exactly the
-    /// regression that cap was built to prevent, so `@concurrent` here keeps
-    /// 6.0's executor behaviour, which is the behaviour the fix measured.
     @concurrent
     static func spawnAndWait(
         _ spec: ChildSpec,
@@ -363,20 +267,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
-        // W1.2 fix: set FD_CLOEXEC on pipe write-ends (and read-ends defensively)
-        // so that when Process() calls posix_spawn for child N, the kernel closes
-        // the parent's reference to the write-end of child N-1's pipe — preventing
-        // the cascade hang where readDataToEndOfFile() on pipe N-1 blocks waiting
-        // for all N..N+78 children to close their inherited copy of the write-end.
-        // macOS Pipe() does NOT set O_CLOEXEC by default; this is the root cause
-        // that defeated PRs #585 → #596 → #657 → #714 → #719.
-        // Unconditional: `setCloseOnExec` lives in Platform/ and covers Darwin,
-        // Glibc AND Musl. This block was gated on `canImport(Darwin) ||
-        // canImport(Glibc)`, which is FALSE on the static musl triple that
-        // `shi ship --platform linux` produces (decision 7701c618) — so the
-        // cascade this comment describes was still live there, on the one Linux
-        // flavour we actually ship. v0.6.0 contains zero `canImport(Musl)`, and
-        // its Linux gate is native glibc (`swift:6.3-jammy`), which cannot see it.
         setCloseOnExec(stdoutPipe.fileHandleForWriting.fileDescriptor)
         setCloseOnExec(stderrPipe.fileHandleForWriting.fileDescriptor)
         setCloseOnExec(stdoutPipe.fileHandleForReading.fileDescriptor)
@@ -396,26 +286,9 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             proc.standardInput = FileHandle.nullDevice
         }
 
-        // H6 fix: drain pipes IN PARALLEL with the wait.
-        // Reading pipes only after waitUntilExit() deadlocks when child
-        // produces >64KB (the pipe kernel buffer size on macOS). Handlers are
-        // installed here (before proc.run()) so draining is live by the time
-        // the child starts writing — no backpressure window.
-        //
-        // W1.4 (mop-gh hang, shikki @db c6e806e7): the drains are
-        // readabilityHandler-based (dispatch source), NOT a thread blocked in
-        // readDataToEndOfFile(). A grandchild that daemonizes holding the
-        // inherited write-end (credential-helper pattern) postpones pipe EOF
-        // indefinitely — a blocked read() cannot be cancelled on Darwin, but a
-        // handler-based drain can be force-finished after the post-exit grace.
         let stdoutDrain = PipeDrain(handle: stdoutPipe.fileHandleForReading, onChunk: onStdout)
         let stderrDrain = PipeDrain(handle: stderrPipe.fileHandleForReading, onChunk: onStderr)
 
-        // The launch, the deadline watchdog, the stop request, the W1.3 kqueue
-        // fix and the Linux kernel-status race all live in `launchAndAwaitExit`
-        // — shared with `TerminalProcess`, which needs every one of them and
-        // none of the pipes above. The drains are installed FIRST so the child
-        // cannot fill a pipe before anybody is reading it.
         let exit = try await launchAndAwaitExit(
             proc,
             args: args,
@@ -425,11 +298,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
             onSpawn: onSpawn
         )
         let exitCode = exit.exitCode
-        // W1.4: bound the post-exit drain. The child has exited; give the
-        // pipes a short window to flush buffered output, then force-finish
-        // with whatever arrived. Without this, `await` here was UNBOUNDED
-        // (the timeout watchdog is already cancelled) and a write-end holder
-        // hung the caller forever — the live-sampled `shi mop` gh-leg hang.
         let drainGraceTask = Task.detached {
             try? await Task.sleep(nanoseconds: UInt64(Self.drainGracePeriod * 1_000_000_000))
             await stdoutDrain.forceFinish()
@@ -461,8 +329,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     }
 }
 
-// MARK: - PipeDrain (W1.4)
-
 /// Handler-based pipe accumulator with a force-finish escape hatch.
 ///
 /// The ``PipePump`` delivers chunks without ever parking a thread in a blocking
@@ -470,8 +336,6 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 /// arrives (a daemonized grandchild holding the write-end).
 /// EOF (empty `availableData`) finishes naturally; `forceFinish()` finishes
 /// with whatever accumulated.
-///
-/// ## Why this is an actor (review thread r4738033569)
 ///
 /// It used to be `private final class PipeDrain: @unchecked Sendable` with an
 /// `NSLock` guarding `buffer`, `finished`, `pump` **and a stored
@@ -524,8 +388,6 @@ actor PipeDrain {
             handle: handle,
             onChunk: { chunk in
                 ingress.yield(chunk)
-                // Outside the accumulation: a slow consumer must not stall the
-                // drain, which is what re-introduces the pipe-deadlock class (H6).
                 onChunk?(chunk)
             },
             onEnd: { ingress.finish() }  // EOF — all write-ends closed.

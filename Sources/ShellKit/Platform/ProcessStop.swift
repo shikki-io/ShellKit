@@ -1,9 +1,5 @@
-//
 //  ProcessStop.swift
 //  ShellKit
-//
-//  Operator decision D4, 2026-11-15 (@db row 36e6b2b7): "Windows stop = best
-//  effort, reported honestly."
 //
 //      1. Same API on every OS.
 //      2. Windows: CTRL_BREAK when the child is a console process in its own
@@ -14,13 +10,6 @@
 //         behaviour.
 //      4. macOS/Linux: graceful is Foundation.Process.terminate() (SIGTERM),
 //         then SIGKILL after the deadline.
-//
-//  Why the type ships now, before any Windows target exists: the type IS the
-//  contract. Every call site written against a `Bool` "it stopped" would have to
-//  be revisited later, and in the meantime the POSIX paths were free to report a
-//  hard kill as a clean stop — the exact fabrication D4 exists to prevent, and
-//  the same shape as [[a-try-with-a-literal-fallback-fabricates-a-verdict]].
-//
 
 import Foundation
 
@@ -79,11 +68,6 @@ func requestGracefulStop(_ process: Process) -> Bool {
     #elseif os(Windows)
         // STATUS: compiles by inspection, unproven — no Windows target is built
         // yet (backlog afb8cd83, and #19 ships its own branches the same way).
-        //
-        // `Process.terminate()` is NOT the graceful step here: on Windows it is
-        // already TerminateProcess, a hard kill. Calling it and reporting
-        // `.graceful` is the precise lie D4 forbids, so this arm does not call
-        // it at all.
         //
         // CTRL_BREAK only reaches a child in its OWN process group. Foundation's
         // `Process` does not pass CREATE_NEW_PROCESS_GROUP and exposes no hook
@@ -187,11 +171,8 @@ private func awaitExitObservableAsync(_ process: Process, poll: TimeInterval) as
 /// bodies are deliberately near-identical; the difference that matters is the
 /// one word `await`.
 ///
-/// SPEC 4179a346 BR-62-03 — not `@concurrent`, for the reason
-/// `launchAndAwaitExit` records: the `Process` is the caller's, and this poll
-/// loop suspends on `Task.sleep` between two cheap `hasExited` checks rather
-/// than occupying the executor it runs on. Its only call site is inside
-/// `launchAndAwaitExit`, under a `@concurrent` parent.
+/// Not `@concurrent`: the `Process` belongs to the caller and the loop only suspends.
+/// Its one call site sits under a `@concurrent` parent.
 func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0.05) async -> ProcessStopOutcome {
     guard !process.hasExited else { return .alreadyExited }
 

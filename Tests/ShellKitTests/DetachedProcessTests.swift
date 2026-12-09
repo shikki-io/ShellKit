@@ -3,23 +3,12 @@ import XCTest
 @testable import ShellKit
 
 // MARK: - DetachedProcessTests
-//
-// Scope: ShellKitTests
-// The fire-and-forget primitive. Each test is a failure mode of the raw
-// `Process()` dispatchers this type replaces (shikki#1789: three of them,
-// each behind a process-bypass exemption).
 
 final class DetachedProcessTests: XCTestCase {
 
     // MARK: - Scratch space
     //
     // WHY NOT `NSTemporaryDirectory()`, WHICH THIS USED TO DO.
-    //
-    // The old helper built `NSTemporaryDirectory()/ShellKit-DetachedProcessTests-<UUID>`,
-    // created it, and returned a path inside it. Two tests call it, and NOTHING
-    // in this file removed anything: no `tearDown`, no `defer`, no `removeItem`.
-    // So every run of this suite left two directories behind for good — the same
-    // shape as the orphaned fixture dirs shikki#2011 shipped a policy for.
     //
     // `TestScratch` is CoreKit's answer, and its doc comment says so outright
     // ("Replaces NSTemporaryDirectory"). It gives a per-package, per-run sandbox

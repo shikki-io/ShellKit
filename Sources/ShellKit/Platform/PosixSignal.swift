@@ -1,27 +1,5 @@
-//
 //  PosixSignal.swift
 //  ShellKit
-//
-//  Spec c8fa126c W5. ShellKit is AIKit's subprocess primitive, excluded from
-//  every non-macOS target by `condition: .when(platforms: [.macOS])` in AIKit's
-//  manifest. The stated reason was iOS — `Foundation.Process` does not exist
-//  there — but the condition also excluded LINUX, where `Process` does exist.
-//
-//  Measured 2026-11-15 with the Static Linux SDK: the package was ONE
-//  diagnostic away from building for `aarch64-swift-linux-musl`.
-//
-//      Sources/ShellKit/TimedShellExecutor.swift:286:21:
-//      error: cannot find 'Darwin' in scope
-//
-//  `import Darwin` was correctly guarded by `#if canImport(Darwin)`; the two
-//  CALLS through it, `Darwin.kill(...)`, were not. That is the exact shape the
-//  spec predicted for this wave — "the likely failure is ShellKit being CALLED
-//  where the condition only excluded it at LINK time" — and it is why a
-//  manifest condition is not a portability check.
-//
-//  `Sources/ShellKit/Platform/` is the one subtree where a platform condition
-//  may appear, the same rule CoreKit and NetKit now carry.
-//
 
 import Foundation
 
@@ -56,12 +34,6 @@ func posixKill(_ pid: pid_t, _ signal: Int32) -> Int32 {
 /// along with it — and that import is what made the previous author reach for
 /// `#if canImport(Darwin)` around the escalation in `InteractiveProcess`, which
 /// turned "SIGKILL if still alive" into "nothing at all" on Linux.
-///
-/// It is also the seam for Windows under operator decision D4 (2026-11-15):
-/// there is no `SIGKILL` there, and the equivalent is `TerminateProcess` (with
-/// `CTRL_BREAK` first when the child is a console process in its own process
-/// group). Same function, one `#if os(Windows)` arm here, and the caller keeps
-/// one spelling on every OS.
 ///
 /// Graceful stop is **not** this function and never was: that is
 /// `Foundation.Process.terminate()`, which sends `SIGTERM`. Both of this

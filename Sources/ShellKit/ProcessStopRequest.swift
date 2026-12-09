@@ -1,25 +1,5 @@
-//
 //  ProcessStopRequest.swift
 //  ShellKit
-//
-//  Addition 3 of 0.11.0 — early stop: the caller ends the child mid-stream.
-//
-//  shikki#2027's third group is three sites that read a stream until THEY have
-//  enough and then want the child gone:
-//
-//    * `MCPProbeRunner` speaks raw JSON-RPC framing over stdout. The probe is
-//      finished when the response frame is complete; the server would otherwise
-//      sit there forever.
-//    * `LSPClient` starts a language server as a daemon. It exits when the
-//      client says so, not on EOF.
-//    * `ReviewDiffSource` caps a diff at N bytes. Past the cap the remaining
-//      output is not wanted and reading it is pure cost.
-//
-//  None of the three can express that through `runStreaming`: the sinks return
-//  `Void`, so a sink that has seen enough has no way to say so, and the only
-//  exit was the deadline — which is exactly the invented number ShellDeadline
-//  exists to remove.
-//
 
 import CoreKit
 import Foundation
@@ -50,19 +30,6 @@ import Foundation
 /// SIGTERM → grace → SIGKILL the deadline watchdog uses.
 ///
 /// ## Contract
-///
-/// - ``stop()`` is **non-blocking** and **idempotent**. It must be, because it
-///   is called from a pipe-drain thread (a slow sink stalls the drain, which is
-///   the H6 pipe-deadlock class) and from `onCancel` (a synchronous handler on
-///   whichever thread cancelled the task).
-/// - ``stop()`` may be called **before** the spawn. The request is remembered
-///   and delivered the moment the child exists, so a stop that races the launch
-///   cannot be lost.
-/// - ``stop()`` may be called **after** the run returns. It is then a no-op: the
-///   child has been reaped and the request no longer holds it.
-/// - One request serves one run at a time. Reusing an instance across runs is
-///   sound but pointless — once ``isRequested`` is true it stays true, so the
-///   next run would be stopped at its own spawn.
 ///
 /// ## What the caller learns
 ///

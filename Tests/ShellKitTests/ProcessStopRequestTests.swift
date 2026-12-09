@@ -3,15 +3,8 @@ import Foundation
 import Testing
 @testable import ShellKit
 
-/// Addition 3 of 0.11.0 — early stop.
-///
-/// The three sites in shikki#2027 that need this read a stream until THEY have
-/// enough: `MCPProbeRunner` (the JSON-RPC response frame is complete),
-/// `LSPClient` (a daemon that exits when the client says so), `ReviewDiffSource`
-/// (a byte cap). None could say so through `runStreaming`, whose sinks return
-/// `Void`, so each dropped to a raw `Process`.
-///
-/// Every test here asserts the child is GONE, not that the call returned.
+/// Early stop: the caller ends the child mid-stream once it has what it needs.
+/// `runStreaming` sinks return `Void`, so a caller had no other way to say so.
 @Suite("ProcessStopRequest — the caller ends the child mid-stream")
 struct ProcessStopRequestTests {
 

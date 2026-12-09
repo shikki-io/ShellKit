@@ -1,22 +1,5 @@
-//
 //  TerminalProcess.swift
 //  ShellKit
-//
-//  Addition 4 of 0.11.0 — a run ATTACHED to the caller's terminal.
-//
-//  Thirteen of the 27 raw `Process()` sites in shikki#2027 are this one shape:
-//  `tmux attach`, `fzf` pickers, TUI binaries, an emacs-like app, renders,
-//  `shi doctor --fix` writing to the terminal, `swift package edit`. None of
-//  them wants its output captured — the whole point is that the child draws on
-//  the operator's screen and reads the operator's keys.
-//
-//  ShellKit had no primitive for it, and every existing one is actively wrong
-//  here: `TimedShellExecutor` gives the child pipes and `/dev/null` for stdin,
-//  so a TUI sees no terminal and a picker reads EOF; `DetachedProcess` points
-//  both streams at a file or the null device by design and never waits.
-//  So each site hand-rolled `Process()` and lost the deadline, the
-//  SIGTERM→SIGKILL escalation and the kqueue exit fix with it.
-//
 
 import CoreKit
 import Foundation
@@ -114,11 +97,6 @@ public enum TerminalAttachment: Sendable {
 ///
 /// ## No concurrency cap, deliberately
 ///
-/// ``TimedShellExecutor`` caps parallel children at 4 to keep GCD's thread usage
-/// below its soft limit (H7). This has no cap: only one child can meaningfully
-/// own a terminal at a time, and queueing a `tmux attach` behind three captured
-/// `git` calls would hang the operator's screen on unrelated work.
-///
 /// ## Example
 ///
 /// ```swift
@@ -152,14 +130,8 @@ public enum TerminalProcess {
     ///   `CancellationError` when the task is cancelled. In all three the child
     ///   is stopped first.
     ///
-    /// SPEC 4179a346 BR-62-03 — `@concurrent`. A static member of an `enum` is
-    /// nonisolated, so under 6.2's `NonisolatedNonsendingByDefault` this body
-    /// would run on the caller's executor. A `@MainActor` caller would then
-    /// perform `posix_spawn`, install the `sigaction` dispositions through
-    /// ``SignalForwarder`` — a PROCESS-WIDE change — and hold the main actor
-    /// for as long as the child owns the terminal, which for the interactive
-    /// child this type exists to run is unbounded. The inheritance this type
-    /// grants is of file descriptors, never of the caller's actor.
+    /// `@concurrent`: a nonisolated static would otherwise run on the caller's actor.
+    /// Spawning there would change process-wide signal state and block that actor.
     @concurrent
     public static func run(
         _ args: [String],

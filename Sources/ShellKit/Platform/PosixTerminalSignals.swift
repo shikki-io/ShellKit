@@ -2,21 +2,6 @@
 //  PosixTerminalSignals.swift
 //  ShellKit
 //
-//  The signals a terminal sends to its foreground job, and the two operations
-//  `TerminalProcess` needs on this process's own dispositions.
-//
-//  WHY IT IS IN Platform/. `Sources/ShellKit/Platform/` is the one subtree where
-//  a platform condition may appear (BR-L-04, by PATH never by filename), and
-//  `PosixSignal.swift` states the house rule this file extends: "This exists so
-//  that NO CALL SITE OUTSIDE Platform/ NAMES SIGKILL." A signal number is a libc
-//  constant, so naming `SIGINT` at a call site drags a libc import along with it
-//  — and that import is what made a previous author reach for
-//  `#if canImport(Darwin)` around the escalation in `InteractiveProcess`, which
-//  turned "SIGKILL if still alive" into "nothing at all" on Linux.
-//
-//  So `TerminalSignal` is a typed table, the same shape `HostPath` gives the
-//  fleet's host binaries, and `TerminalProcess` names no signal itself.
-//
 
 import Foundation
 

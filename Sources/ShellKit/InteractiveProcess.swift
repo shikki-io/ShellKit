@@ -145,18 +145,6 @@ public enum ExecutableResolver {
 /// reason. This type owns that shape, and the three things every hand-rolled
 /// version got wrong at least once:
 ///
-/// - stderr is drained concurrently into a bounded sink, so a chatty child
-///   can neither deadlock the exchange (64 KiB pipe) nor grow our memory;
-/// - every read has a deadline, polled, never a bare blocking `read(2)`;
-/// - teardown is one function: close stdin, SIGTERM, grace, SIGKILL, and
-///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
-///   there are no signals, so both steps are `TerminateProcess` — see
-///   ``Process/forceKill()``.
-/// ## (review thread r4738026059)
-///
-/// The operator asked the same question here as on `PipeDrain`, and the answer
-/// is deliberately different: **this type is not converted to an actor.**
-///
 /// It owns a live `Process` and one precise teardown — close stdin, SIGTERM,
 /// wait ``terminationGrace``, SIGKILL, `waitForExit` to reap — which must run
 /// to completion on EVERY exit path, including cancellation and `deinit`. An
@@ -169,7 +157,6 @@ public enum ExecutableResolver {
 /// So the resource handle and the teardown stay **synchronous and
 /// resource-owning**, and what moved out is the only thing the lock was
 /// and the reason for it are stated once. This type holds no lock of its own.
-///
 public final class InteractiveProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
@@ -182,7 +169,6 @@ public final class InteractiveProcess: Sendable {
     private let stderrReader: FileHandle
     private let stderrPump: PipePump
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
-    /// type's own `NSLock` (review r4738026059): one lock, one justification,
     private let tornDownBox = LockedState(false)
     /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
     /// launched blocks forever — the first version of this type hung the
@@ -235,9 +221,6 @@ public final class InteractiveProcess: Sendable {
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        // Same rule as TimedShellExecutor (W1.2): no pipe end leaks into the
-        // next child we spawn, or a reader can wait on a stranger's copy.
-        //
         // Windows needs no equivalent: handles are not inherited unless a
         // spawn asks for them, and Foundation's `Process` passes the three it
         // wires explicitly rather than handing over everything open.
@@ -386,33 +369,17 @@ public final class InteractiveProcess: Sendable {
 
     // MARK: Teardown
 
-    /// Close stdin, ask the child to stop, wait ``terminationGrace``, kill it
-    /// if still alive, and reap. Idempotent; safe on every exit path.
-    /// - Returns: what actually happened to the child — `.alreadyExited`,
-    ///   `.graceful` or `.hardTerminated`. Discardable, so existing callers keep
-    ///   compiling (operator decision D4, 2026-11-15).
     @discardableResult
     public func terminate() -> ProcessStopOutcome {
         // The latch is taken under the box's lock and the teardown runs OUTSIDE
         // it: holding a lock across SIGTERM + a 2 s grace + waitpid would
         // serialise every caller behind the slowest kill.
-        //
-        // RESOLUTION, #21 x #25 (2026-11-30): both sides rewrote this method.
-        // #21 gave it a RETURN VALUE and delegated the kill ladder to the one
-        // are kept: the latch and the launched read come from #25, the public
-        // contract and the shared ladder from #21. Taking #25's inline ladder
-        // instead would have re-created exactly what D4 deleted.
         guard tornDownBox.claimOnce({}) else { return .alreadyExited }
 
         stderrPump.stop(waiting: true)  // no read can race the close() below
         try? stdinWriter.close()
         var outcome = ProcessStopOutcome.alreadyExited
         if launchedBox.withLock({ $0 }) {
-            // One shared implementation for all three subprocess shapes
-            // (operator decision D4): graceful request, grace period, escalate,
-            // and report which of those actually happened. Hand-rolling the
-            // ladder here is how this very method came to wrap its escalation in
-            // `#if canImport(Darwin)` while TimedShellExecutor's did not.
             outcome = stopProcess(process, grace: Self.terminationGrace, poll: 0.02)
             _ = process.waitForExit()                                 // reap, always
         }
@@ -427,13 +394,6 @@ public final class InteractiveProcess: Sendable {
 // MARK: - BoundedSink
 
 /// Thread-safe, bounded byte accumulator for a child's stderr.
-///
-/// Fed from `PipePump`'s synchronous `onChunk` on the pump's reader thread, so
-/// it cannot be an actor without a `Task { }` per chunk — and tasks enqueued
-/// from one thread have no ordering guarantee, which would interleave the
-/// stderr bytes this type exists to collect in order. That is the exception the
-/// means this type needs no `@unchecked Sendable` of its own: every stored
-/// property is now a `let` (review r4738026059).
 private final class BoundedSink: Sendable {
     private let state = LockedState(Data())
     private let capacity: Int

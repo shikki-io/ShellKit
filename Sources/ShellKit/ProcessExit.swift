@@ -60,14 +60,6 @@ extension Process {
     /// Block until the child has exited and return its status.
     /// Linux: polls the kernel as well, because `waitUntilExit()` inherits the
     /// Foundation lag described above. Darwin and Windows: polls `isRunning`.
-    ///
-    /// Not `waitUntilExit()` on Darwin: it spins the CURRENT run loop, and
-    /// `DetachedProcess.exitCode()` calls this from a GCD worker thread, which
-    /// has none. Measured 2026-11-13 (ShellKit W31 gate, two runs): the
-    /// `DetachedProcessTests` xctest sat at 0% CPU in
-    /// `exitCode() -> waitForExit() -> waitUntilExit()` for 10 minutes and for
-    /// 9 h 40 min, long after the child had exited. Polling `isRunning` needs no
-    /// run loop: Foundation's reaper flips it from its own dispatch source.
     func waitForExit() -> Int32 {
         #if canImport(Glibc) || canImport(Musl)
         while true {
@@ -112,20 +104,9 @@ extension Process {
     /// Tracked as backlog afb8cd83.
     func forceKill() {
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        // Through Platform/: `hardKill` names SIGKILL in exactly one place and
-        // is the seam operator decision D4 (2026-11-15) puts the Windows
-        // CTRL_BREAK/TerminateProcess choice behind. The gate keeps the Musl arm
-        // so the static triple escalates at all — without it this whole function
-        // compiled to nothing there.
         hardKill(processIdentifier)
         #elseif os(Windows)
         // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
-        //
-        // This is the HARD half only. Operator decision D4 (2026-11-15) puts the
-        // CTRL_BREAK attempt at the graceful step — `requestGracefulStop` in
-        // Platform/ProcessStop.swift — precisely so that reaching this function
-        // always means "hard-terminated" on every OS, and the result type can
-        // say so without inspecting which platform it ran on.
         //
         // `Process.processIdentifier` is the pid; the HANDLE Foundation holds
         // is private, so the pid is re-opened for the one right we need.

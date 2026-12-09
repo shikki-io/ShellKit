@@ -5,38 +5,18 @@ import Testing
 
 @testable import ShellKit
 
-/// Addition 4 of 0.11.0 — a run attached to the caller's terminal.
-///
-/// ## Why nothing here forwards SIGTERM or SIGINT
-///
-/// Forwarding takes over a **process-wide** disposition: while a child holds the
-/// terminal, this process ignores the signal so it can pass it on. Swift Testing
-/// runs suites in parallel, and an ignored disposition is INHERITED across exec
-/// (measured — see `SignalForwarder`). So a test that ignored SIGTERM here would
-/// hand every child spawned by a concurrently running test a SIG_IGN for
-/// SIGTERM, and `ProcessStopRequestTests`'s "a child that honours SIGTERM is
-/// reported as graceful" would flake into `.hardTerminated` for reasons nowhere
-/// near itself.
-///
-/// Every test that actually installs a forwarder therefore uses **SIGWINCH
-/// only**, and the default set is asserted as a VALUE rather than installed. The
-/// suite is `.serialized` on top of that, so the two tests that do touch
-/// SIGWINCH cannot overlap each other.
-///
-/// SIGWINCH is also the only signal whose round trip is safe to assert at all:
-/// its default disposition is *ignore*, so `kill(getpid(), …)` cannot kill the
-/// test runner even if the implementation is broken. With a lethal signal a
-/// broken implementation would take the whole suite down instead of failing one
-/// test.
+/// Runs attached to the caller's terminal. Nothing here forwards SIGTERM or SIGINT:
+/// a forwarder changes a process-wide disposition that children inherit across exec.
 @Suite("TerminalProcess — the run that owns the caller's terminal", .serialized)
 struct TerminalProcessTests {
 
     // MARK: - Scratch space
 
-    private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
-
+    /// A fresh directory under the system temp dir, so run files never land in the repo.
     private func scratch(_ name: String) throws -> URL {
-        let dir = try scratchSpace.makeScratchDir(scope: "TerminalProcessTests")
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "ShellKit-TerminalProcessTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appending(path: name)
     }
 

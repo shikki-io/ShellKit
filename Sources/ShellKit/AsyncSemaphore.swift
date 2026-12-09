@@ -5,10 +5,6 @@ import Foundation
 // Hand-rolled bounded-concurrency semaphore using Swift Concurrency.
 // No external dependencies (no swift-async-algorithms).
 //
-// Root cause addressed: H7 GCD starvation — 134 sequential
-// `waitUntilExit()` calls consumed GCD's 64-thread soft limit, preventing
-// asyncAfter guard closures from ever being scheduled.
-//
 // This actor caps concurrent shell executions at `maxConcurrent` (default 4),
 // ensuring GCD threads are never fully exhausted by subprocess waiters.
 

@@ -10,15 +10,6 @@ import Foundation
 // third shape every dispatcher needs: start a long-running command, do NOT
 // wait for it, and keep a handle so it can be reaped later.
 //
-// Why it could not be built on the other two (shikki#1789, operator review
-// 2026-10-12 "is it normal to not use ShellKit here?"): a dispatched agent
-// prints megabytes. Any primitive that pipes stdout and does not drain it
-// blocks the child once the 64 KiB pipe buffer fills, so the agent wedges
-// mid-run. A detached child's output must go to a file or to /dev/null,
-// never to a pipe nobody reads. Lacking that, three shikki dispatchers each
-// hand-rolled `Process()` behind a bypass exemption and lost the timeout, the
-// stderr and — in two of them — the exit code.
-//
 // What this type guarantees:
 //   * the child's pid is available, so a tracker can SIGTERM it on session
 //     exit (shikki's `KernelSubprocessTracker` had to read it off a raw
@@ -43,18 +34,11 @@ public enum DetachedOutput: Sendable, Equatable {
 ///
 /// ## applied to the file the threads did not name)
 ///
-/// The operator's three threads named `InteractiveProcess`, `TimedShellExecutor`
-/// and `PipeReading`. This type is the FOURTH copy of the same pattern in the
-/// same PR, and his standing instruction is that he should not be the mechanism
-/// that finds the next one — so it is swept here rather than left for a fifth
-/// thread.
-///
 /// The verdict matches ``InteractiveProcess`` for the same reason: this owns a
 /// live `Process` and a synchronous teardown — SIGTERM, a 2 s grace, SIGKILL —
 /// that must complete on every path. An actor would put a suspension point in
 /// front of it, and a task cancelled mid-grace leaves the child alive. So the
 /// handle and the teardown stay synchronous, and the only mutable state (the
-///
 public final class DetachedProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL. Same contract as ``InteractiveProcess``.
     public static let terminationGrace: TimeInterval = 2.0
@@ -165,12 +149,8 @@ public final class DetachedProcess: Sendable {
     /// The child's exit code, awaited without blocking a cooperative thread.
     /// Returns immediately once the child has already exited.
     ///
-    /// SPEC 4179a346 BR-62-03 — not `@concurrent`, and that is a measurement of
-    /// this body rather than an omission: the unbounded `waitForExit()` is
-    /// ALREADY off any cooperative or actor executor, on a global dispatch
-    /// queue, and what remains on the caller's frame is one `exitStatusIfExited`
-    /// check before a continuation suspends. A `@MainActor` caller awaiting this
-    /// is suspended, never blocked, so an added hop would buy nothing.
+    /// Not `@concurrent`: the wait is already off the caller's executor, so a hop buys nothing.
+    /// A `@MainActor` caller suspends here rather than blocking.
     public func exitCode() async -> Int32 {
         if let status = process.exitStatusIfExited { return status }
         return await withCheckedContinuation { continuation in
@@ -180,24 +160,10 @@ public final class DetachedProcess: Sendable {
         }
     }
 
-    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill()`` names
-    /// what each platform spells differently. Idempotent: a second call on an
-    /// exited child does nothing.
-    /// - Returns: what actually happened — `.alreadyExited`, `.graceful`, or
-    ///   `.hardTerminated`. Discardable, so every existing caller keeps
-    ///   compiling, but a caller that cares whether the child ran its cleanup
-    ///   can now ask instead of assuming (operator decision D4, 2026-11-15).
     @discardableResult
     public func terminate(grace: TimeInterval = DetachedProcess.terminationGrace) -> ProcessStopOutcome {
         // RESOLUTION, #21 x #25 (2026-11-30). Both sides rewrote this method and
         // each fixed something the other did not:
-        //
-        //   · #21 gave it a RETURN VALUE and delegated the kill ladder to the one
-        //     shared `stopProcess` (D4), deleting a hand-rolled escalation.
-        //   · #25 replaced `lock`/`reaped` with `reapedBox` and moved the kill
-        //     OUTSIDE the lock — #21's side still held it across SIGTERM, the 2 s
-        //     grace AND SIGKILL, so a second caller blocked for the whole grace
-        //     period only to do nothing.
         //
         // Keeping #21's contract on top of #25's latch is the only combination
         // that has both. It is also the only one that COMPILES: `lock` and
