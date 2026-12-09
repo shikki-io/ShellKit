@@ -122,6 +122,14 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         )
     }
 
+    /// Streams with the protocol's ``ShellStreamOptions``; the timeout becomes ``ShellDeadline/after(_:)``.
+    public func runStreaming(_ args: [String], options: ShellStreamOptions) async throws -> ShellCommandResult {
+        try await runStreaming(
+            args, cwd: options.cwd, env: options.env, deadline: .after(options.timeout),
+            stdin: options.stdin, onStdout: options.onStdout, onStderr: options.onStderr
+        )
+    }
+
     /// Execute a command with an explicit ``ShellDeadline`` — including none —
     /// and an optional ``ProcessStopRequest`` the caller can press.
     ///
