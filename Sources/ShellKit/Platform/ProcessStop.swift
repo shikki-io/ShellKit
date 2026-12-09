@@ -186,6 +186,12 @@ private func awaitExitObservableAsync(_ process: Process, poll: TimeInterval) as
 /// at a time ([[sync-subprocess-from-async-wedges-the-runtime]]). The two
 /// bodies are deliberately near-identical; the difference that matters is the
 /// one word `await`.
+///
+/// SPEC 4179a346 BR-62-03 — not `@concurrent`, for the reason
+/// `launchAndAwaitExit` records: the `Process` is the caller's, and this poll
+/// loop suspends on `Task.sleep` between two cheap `hasExited` checks rather
+/// than occupying the executor it runs on. Its only call site is inside
+/// `launchAndAwaitExit`, under a `@concurrent` parent.
 func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0.05) async -> ProcessStopOutcome {
     guard !process.hasExited else { return .alreadyExited }
 

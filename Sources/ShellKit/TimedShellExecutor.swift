@@ -329,6 +329,24 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         return LaunchPlan(executable: first, arguments: Array(args.dropFirst()))
     }
 
+    /// SPEC 4179a346 BR-62-03 — `@concurrent`, and on this package it is the one
+    /// annotation that changes behaviour rather than documenting it.
+    ///
+    /// `spawnAndWait` is a STATIC member of `TimedShellExecutor`, so it is
+    /// nonisolated even though the actor's own `run`/`runStreaming` are not.
+    /// Under 6.2's `NonisolatedNonsendingByDefault` a nonisolated `async`
+    /// function runs on its CALLER's executor — and the caller here is
+    /// `runStreaming` at line ~235, an actor-isolated method. So without this
+    /// attribute the whole spawn would move ONTO the `TimedShellExecutor`
+    /// actor's serial executor: `Pipe()` twice, the `FD_CLOEXEC` loop,
+    /// `posix_spawn`, and the task group that drains both pipes while waiting.
+    /// That is the actor this type uses to hand out `AsyncSemaphore` permits,
+    /// and `maxConcurrent` (default 4) exists to keep FOUR children genuinely
+    /// in flight — the H7 GCD-starvation fix named at the top of this file.
+    /// Serialising the spawns onto the permit-granting actor is exactly the
+    /// regression that cap was built to prevent, so `@concurrent` here keeps
+    /// 6.0's executor behaviour, which is the behaviour the fix measured.
+    @concurrent
     static func spawnAndWait(
         _ spec: ChildSpec,
         deadline: ShellDeadline,

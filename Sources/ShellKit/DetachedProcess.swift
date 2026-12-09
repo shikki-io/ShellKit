@@ -164,6 +164,13 @@ public final class DetachedProcess: Sendable {
 
     /// The child's exit code, awaited without blocking a cooperative thread.
     /// Returns immediately once the child has already exited.
+    ///
+    /// SPEC 4179a346 BR-62-03 — not `@concurrent`, and that is a measurement of
+    /// this body rather than an omission: the unbounded `waitForExit()` is
+    /// ALREADY off any cooperative or actor executor, on a global dispatch
+    /// queue, and what remains on the caller's frame is one `exitStatusIfExited`
+    /// check before a continuation suspends. A `@MainActor` caller awaiting this
+    /// is suspended, never blocked, so an added hop would buy nothing.
     public func exitCode() async -> Int32 {
         if let status = process.exitStatusIfExited { return status }
         return await withCheckedContinuation { continuation in

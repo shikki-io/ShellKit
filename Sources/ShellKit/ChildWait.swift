@@ -57,6 +57,14 @@ struct ChildExit: Sendable {
 /// - Throws: ``ShellError/launchFailed(args:underlying:)``. A deadline that
 ///   fired is REPORTED, not thrown — see ``ChildExit/firedLimit`` — because the
 ///   captured path must finish draining before it decides.
+///
+/// SPEC 4179a346 BR-62-03 — deliberately NOT `@concurrent`, although it is this
+/// function that calls `process.run()`. Its `process` parameter is a
+/// non-`Sendable` `Process` that the caller keeps using afterwards, so an
+/// explicit hop here would have to send a value that is in the caller's region.
+/// It does not need one: both call sites — `TimedShellExecutor.spawnAndWait` and
+/// `TerminalProcess.run` — are `@concurrent`, so this frame inherits the
+/// concurrent executor from them and never reaches a caller's actor.
 func launchAndAwaitExit(
     _ process: Process,
     args: [String],

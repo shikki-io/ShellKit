@@ -151,6 +151,16 @@ public enum TerminalProcess {
     ///   ``ShellError/timeout(args:limit:)`` when a deadline fires, or
     ///   `CancellationError` when the task is cancelled. In all three the child
     ///   is stopped first.
+    ///
+    /// SPEC 4179a346 BR-62-03 — `@concurrent`. A static member of an `enum` is
+    /// nonisolated, so under 6.2's `NonisolatedNonsendingByDefault` this body
+    /// would run on the caller's executor. A `@MainActor` caller would then
+    /// perform `posix_spawn`, install the `sigaction` dispositions through
+    /// ``SignalForwarder`` — a PROCESS-WIDE change — and hold the main actor
+    /// for as long as the child owns the terminal, which for the interactive
+    /// child this type exists to run is unbounded. The inheritance this type
+    /// grants is of file descriptors, never of the caller's actor.
+    @concurrent
     public static func run(
         _ args: [String],
         cwd: String? = nil,
