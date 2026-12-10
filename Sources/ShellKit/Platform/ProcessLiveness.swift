@@ -15,7 +15,9 @@ import Musl
 /// read from `/proc` where that exists and from `kill` everywhere else.
 func processIsGone(_ pid: Int32) -> Bool {
     guard kill(pid, 0) == 0 else { return true }
-    guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+    let statURL = URL(fileURLWithPath: "/proc", isDirectory: true)
+        .appending(path: String(pid)).appending(path: "stat")
+    guard let stat = try? String(contentsOf: statURL, encoding: .utf8),
         let closing = stat.lastIndex(of: ")")
     else { return false }
     let afterName = stat[stat.index(after: closing)...].drop { $0 == " " }
