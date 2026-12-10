@@ -57,7 +57,7 @@ struct ProcessStopOutcomeTests {
         #expect(!proc.isRunning, "child survived terminate()")
     }
 
-    /// A second `terminate` reports the truth about the CHILD, not a replay of
+    /// A second `terminate()` reports the truth about the CHILD, not a replay of
     /// the first call. It is already gone, so `.alreadyExited`.
     @Test("terminate() is idempotent and the repeat reports .alreadyExited")
     func repeatTerminateReportsAlreadyExited() async throws {
@@ -101,7 +101,7 @@ struct ProcessStopOutcomeTests {
     /// pins the two properties that make the rule hold there:
     ///
     /// 1. the Windows arm of `requestGracefulStop` must not call
-    ///    `process.terminate` — on Windows that IS `TerminateProcess`, a hard
+    ///    `process.terminate()` — on Windows that IS `TerminateProcess`, a hard
     ///    kill, and calling it at the graceful step would make every Windows
     ///    stop report `.graceful`;
     /// 2. `stopProcess` must return `.hardTerminated` whenever no graceful

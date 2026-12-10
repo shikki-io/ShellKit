@@ -8,7 +8,7 @@ import Foundation
 
 ///  early stop: the caller ends the child mid-stream.
 ///
-///  's third group is three sites that read a stream until THEY have
+///  The third group is three sites that read a stream until THEY have
 ///  enough and then want the child gone:
 ///
 ///    * `MCPProbeRunner` speaks raw JSON-RPC framing over stdout. The probe is
@@ -42,7 +42,7 @@ import Foundation
 ///
 ///   * early stop (this type's reason for existing),
 ///   * cancellation — `runStreaming`'s `onCancel` had an EMPTY body and leaked
-///     the child; it now holds one of these and calls ``stop``,
+///     the child; it now holds one of these and calls ``stop()``,
 ///   * ``TerminalProcess``, whose child owns the caller's terminal and must be
 ///     stoppable from outside the terminal.
 ///
@@ -51,14 +51,14 @@ import Foundation
 ///
 /// ## Contract
 ///
-/// - ``stop`` is **non-blocking** and **idempotent**. It must be, because it
+/// - ``stop()`` is **non-blocking** and **idempotent**. It must be, because it
 ///   is called from a pipe-drain thread (a slow sink stalls the drain, which is
 ///   the pipe-deadlock class) and from `onCancel` (a synchronous handler on
 ///   whichever thread cancelled the task).
-/// - ``stop`` may be called **before** the spawn. The request is remembered
+/// - ``stop()`` may be called **before** the spawn. The request is remembered
 ///   and delivered the moment the child exists, so a stop that races the launch
 ///   cannot be lost.
-/// - ``stop`` may be called **after** the run returns. It is then a no-op: the
+/// - ``stop()`` may be called **after** the run returns. It is then a no-op: the
 ///   child has been reaped and the request no longer holds it.
 /// - One request serves one run at a time. Reusing an instance across runs is
 ///   sound but pointless — once ``isRequested`` is true it stays true, so the
@@ -74,7 +74,7 @@ import Foundation
 /// ## Example — stop at a byte cap
 ///
 /// ```swift
-/// let stop = ProcessStopRequest
+/// let stop = ProcessStopRequest()
 /// let seen = LockedState(0)
 /// let result = try await executor.runStreaming(
 ///     ["git", "diff"],
@@ -82,7 +82,7 @@ import Foundation
 ///     stop: stop,
 ///     onStdout: { chunk in
 ///         let total = seen.withLock { $0 += chunk.count; return $0 }
-///         if total > 1 << 20 { stop.stop }
+///         if total > 1 << 20 { stop.stop() }
 ///     }
 /// )
 /// // `result.stdout` holds what arrived; `stop.outcome` says how it ended.
@@ -103,7 +103,7 @@ public final class ProcessStopRequest: Sendable {
         /// A stop — from either source — arrived before there was a child to
         /// send it to. Survives `process` being nil, so `attach` delivers it.
         var pendingWithoutChild = false
-        /// Whether the ladder has been started. The latch that makes `stop`
+        /// Whether the ladder has been started. The latch that makes `stop()`
         /// idempotent and keeps `attach` from re-delivering.
         var delivered = false
         /// What the ladder reported, once it finished.
@@ -118,7 +118,7 @@ public final class ProcessStopRequest: Sendable {
         self.grace = grace
     }
 
-    /// Whether ``stop`` has been called. Never returns to `false`.
+    /// Whether ``stop()`` has been called. Never returns to `false`.
     public var isRequested: Bool { state.withLock { $0.requested } }
 
     /// What happened to the child, or `nil` while no stop has completed.
@@ -139,7 +139,7 @@ public final class ProcessStopRequest: Sendable {
 
     /// Stop the child because the surrounding task was cancelled.
     ///
-    /// Deliberately NOT ``stop``: ``isRequested`` means "the caller asked",
+    /// Deliberately NOT ``stop()``: ``isRequested`` means "the caller asked",
     /// and a cancelled task did not. A caller that passes one request and then
     /// cancels would otherwise read its own flag back as if it had pressed the
     /// button itself. Cancellation surfaces as `CancellationError` from the
@@ -163,7 +163,7 @@ public final class ProcessStopRequest: Sendable {
     /// Hand the request the child it governs.
     ///
     /// If a stop was already asked for, it is delivered here — that is the race
-    /// this method exists to close. A `stop` that beats `posix_spawn` by a
+    /// this method exists to close. A `stop()` that beats `posix_spawn` by a
     /// microsecond must still kill the child, and without this it would have
     /// been dropped on the floor.
     func attach(_ process: Process) {
@@ -176,13 +176,13 @@ public final class ProcessStopRequest: Sendable {
         deliver(to: target)
     }
 
-    /// Release the child. Called when the run returns, so a later ``stop``
+    /// Release the child. Called when the run returns, so a later ``stop()``
     /// cannot signal a pid the kernel may already have handed to someone else.
     func detach() {
         state.withLock { $0.process = nil }
     }
 
-    /// The one ladder, on a detached task so no caller of ``stop`` waits for
+    /// The one ladder, on a detached task so no caller of ``stop()`` waits for
     /// the grace period.
     ///
     /// `Task.detached` rather than `Task`: the stop must complete even when the

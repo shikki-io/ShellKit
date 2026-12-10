@@ -158,8 +158,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     ///    exit code.
     /// 2. **The deadline fires** (`.after` only). SIGTERM, 1 s, SIGKILL, and
     ///    ``ShellError/timeout(args:limit:)`` carrying the limit that fired.
-    /// 3. **It is stopped** — by `stop.stop` or by cancelling the task. Either
-    ///    way the child is sent down the same ladder. A `stop` returns the
+    /// 3. **It is stopped** — by `stop.stop()` or by cancelling the task. Either
+    ///    way the child is sent down the same ladder. A `stop()` returns the
     ///    output that arrived; a cancellation throws `CancellationError`,
     ///    because a cancelled caller is no longer owed an answer.
     ///
@@ -181,7 +181,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     ///   - onStdout: called on a dispatch source thread per chunk. Must be cheap
     ///     and non-blocking: a slow sink stalls the drain, which is what
     ///     re-introduces the pipe-deadlock class. Buffer and hand off.
-    ///     ``ProcessStopRequest/stop`` is safe to call from here — it is
+    ///     ``ProcessStopRequest/stop()`` is safe to call from here — it is
     ///     non-blocking by contract for exactly this reason.
     ///   - onStderr: same contract for stderr.
     ///   - onSpawn: called once with the child's pid, after it launched and
@@ -275,7 +275,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// Windows has no `env` to delegate the lookup to, so the lookup happens
     /// here, through ``ExecutableResolver`` (which also tries the `PATHEXT`
     /// suffixes, so `git` reaches `git.exe`). An unresolvable name is passed
-    /// through unchanged rather than guessed at: `Process.run` then fails
+    /// through unchanged rather than guessed at: `Process.run()` then fails
     /// with the launch error the caller needs to read, and this function stays
     /// what its callers rely on — pure, and never a thrower.
     public static func launchPlan(for args: [String]) -> LaunchPlan {
@@ -302,7 +302,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// function runs on its CALLER's executor — and the caller here is
     /// `runStreaming` at line ~235, an actor-isolated method. So without this
     /// attribute the whole spawn would move ONTO the `TimedShellExecutor`
-    /// actor's serial executor: `Pipe` twice, the `FD_CLOEXEC` loop,
+    /// actor's serial executor: `Pipe()` twice, the `FD_CLOEXEC` loop,
     /// `posix_spawn`, and the task group that drains both pipes while waiting.
     /// That is the actor this type uses to hand out `AsyncSemaphore` permits,
     /// and `maxConcurrent` (default 4) exists to keep FOUR children genuinely
@@ -385,7 +385,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 /// The ``PipePump`` delivers chunks without ever parking a thread in a blocking
 /// `read(2)`, so the drain can always be terminated even when pipe EOF never
 /// arrives (a daemonized grandchild holding the write-end).
-/// EOF (empty `availableData`) finishes naturally; `forceFinish` finishes
+/// EOF (empty `availableData`) finishes naturally; `forceFinish()` finishes
 /// with whatever accumulated.
 ///
 /// ## Why this is an actor
@@ -399,17 +399,17 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 ///   * only lock discipline stood between those two, and a convention is
 ///     exactly what the next edit breaks silently.
 ///
-/// It had a live instance of the second failure already: `value` stored the
+/// It had a live instance of the second failure already: `value()` stored the
 /// continuation in a single `var`, so a second caller would overwrite the
 /// first — dropping a continuation that could then never be resumed.
 ///
 /// The continuation is gone. Ingress is an `AsyncStream` the pump yields into
 /// (synchronous, `Sendable`, and **FIFO from a single producer** — `PipePump`
 /// is one reader thread, or one `readabilityHandler` per handle), and the
-/// result is a `Task` that `value` awaits. Awaiting a task's value is
+/// result is a `Task` that `value()` awaits. Awaiting a task's value is
 /// idempotent by construction: N callers get the same bytes and there is no
-/// resume to double. `AsyncStream.Continuation.finish` is likewise
-/// idempotent, so `forceFinish` is safe to call repeatedly and safe to race
+/// resume to double. `AsyncStream.Continuation.finish()` is likewise
+/// idempotent, so `forceFinish()` is safe to call repeatedly and safe to race
 /// with EOF.
 ///
 /// The pump itself never escapes the actor — it is an isolated `let`, so there
@@ -417,14 +417,14 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
 /// conformance anywhere in this type.
 ///
 /// `internal`, not `private`, for one reason: the property that matters here —
-/// that a double finish and a concurrent double `value` cannot trap or hang —
+/// that a double finish and a concurrent double `value()` cannot trap or hang —
 /// is only assertable from a test. See `PipeDrainCancellationTests`.
 actor PipeDrain {
     /// FIFO ingress. The pump yields here; nothing else does.
     private let ingress: AsyncStream<Data>.Continuation
     /// The pump, owned by this actor and never handed out.
     private let pump: PipePump
-    /// The single consumer, created on first `value`.
+    /// The single consumer, created on first `value()`.
     private var accumulation: Task<Data, Never>?
     /// The stream, moved into the consumer exactly once.
     private var stream: AsyncStream<Data>?
@@ -446,13 +446,13 @@ actor PipeDrain {
 
     /// Finish with the accumulated data regardless of EOF (post-exit grace).
     ///
-    /// Idempotent, and safe to race with EOF: `finish` on an
+    /// Idempotent, and safe to race with EOF: `finish()` on an
     /// `AsyncStream.Continuation` that has already finished is a no-op.
     func forceFinish() {
         ingress.finish()
     }
 
-    /// Await the drained data. Resolves on EOF or `forceFinish`, whichever
+    /// Await the drained data. Resolves on EOF or `forceFinish()`, whichever
     /// comes first. Safe to call from several tasks: they await one `Task` and
     /// receive the same bytes.
     func value() async -> Data {
@@ -481,7 +481,7 @@ actor PipeDrain {
 
 public extension TimedShellExecutor {
     /// Run a command and return stdout as a trimmed string.
-    /// Returns empty string on non-zero exit (mirrors legacy `run` behaviour).
+    /// Returns empty string on non-zero exit (mirrors legacy `run()` behaviour).
     func runString(
         _ args: [String],
         cwd: String? = nil,

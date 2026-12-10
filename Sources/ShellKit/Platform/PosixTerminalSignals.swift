@@ -78,7 +78,7 @@ struct SignalDisposition: Sendable {
 
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         /// The handler `signal(2)` reported. **`nil` means `SIG_DFL`**, not
-        /// "nothing to restore" — see `restore`.
+        /// "nothing to restore" — see `restore()`.
         private let previous: CSignalHandler?
 
         fileprivate init(number: Int32, previous: CSignalHandler?) {
@@ -138,7 +138,7 @@ typealias CSignalHandlerInput = @convention(c) (Int32) -> Void
 ///
 /// `SIGKILL` and `SIGSTOP` are neither catchable nor ignorable: `signal(2)`
 /// refuses them with `SIG_ERR`. A number outside `1..<NSIG` is not a signal at
-/// all. Asked as a predicate rather than discovered from a failed `signal`
+/// all. Asked as a predicate rather than discovered from a failed `signal()`
 /// call, because the failure value is a sentinel function pointer that Swift
 /// cannot compare without an `unsafeBitCast`.
 func isIgnorableSignal(_ number: Int32) -> Bool {
@@ -179,7 +179,7 @@ func ignoreSignal(_ number: Int32) -> SignalDisposition? {
 /// Install `handler` as this process's disposition for `number`, reporting what
 /// was there before.
 ///
-/// This exists for ONE reason: ``SignalDisposition/restore`` promises to put a
+/// This exists for ONE reason: ``SignalDisposition/restore()`` promises to put a
 /// host's own handler back rather than reset to `SIG_DFL`, and that promise is
 /// only assertable from a test that first installs a handler of its own. Without
 /// this seam the test would have to name `signal` and `SIGWINCH` itself, which

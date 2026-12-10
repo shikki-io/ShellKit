@@ -137,7 +137,7 @@ public final class DetachedProcess: Sendable {
     /// Returns immediately once the child has already exited.
     ///
     /// not `@concurrent`, and that is a measurement of
-    /// this body rather than an omission: the unbounded `waitForExit` is
+    /// this body rather than an omission: the unbounded `waitForExit()` is
     /// ALREADY off any cooperative or actor executor, on a global dispatch
     /// queue, and what remains on the caller's frame is one `exitStatusIfExited`
     /// check before a continuation suspends. A `@MainActor` caller awaiting this
@@ -151,7 +151,7 @@ public final class DetachedProcess: Sendable {
         }
     }
 
-    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill`` names
+    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill()`` names
     /// what each platform spells differently. Idempotent: a second call on an
     /// exited child does nothing.
     /// - Returns: what actually happened — `.alreadyExited`, `.graceful`, or

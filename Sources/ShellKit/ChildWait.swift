@@ -15,7 +15,7 @@ import Foundation
 ///  pipeline. Before the extraction, the only way to get the kqueue fix, the
 ///  drain grace and the SIGTERM→SIGKILL escalation was to also accept pipes
 ///  you did not want, which is precisely why thirteen sites in
-///  hand-rolled `Process` instead.
+///  hand-rolled `Process()` instead.
 ///
 ///  What stays with the CALLER, because it differs by run shape:
 ///    * the streams — pipes drained concurrently (TimedShellExecutor), a file or
@@ -23,7 +23,7 @@ import Foundation
 ///      the caller's own fd 0/1/2 (TerminalProcess);
 ///    * what to do with `firedLimit` — a captured run drains first and then
 ///      throws `ShellError.timeout`, a terminal run has nothing to drain;
-///    * where `Task.checkCancellation` goes, which is an ordering decision each
+///    * where `Task.checkCancellation()` goes, which is an ordering decision each
 ///      caller documents at its own return.
 ///
 /// Everything `launchAndAwaitExit` learned about how the child ended.
@@ -49,9 +49,9 @@ struct ChildExit: Sendable {
 ///     shape once `executableURL` has been rewritten by the launch plan.
 ///   - deadline: `.after` installs the watchdog; `.unbounded` installs none.
 ///     Not "a watchdog with a very large number in it": there is no task.
-///   - stop: attached the instant the spawn succeeds, so a `stop` that beat
+///   - stop: attached the instant the spawn succeeds, so a `stop()` that beat
 ///     `posix_spawn` is delivered rather than dropped, and detached when this
-///     returns, so a later `stop` cannot signal a reaped pid.
+///     returns, so a later `stop()` cannot signal a reaped pid.
 ///   - grace: seconds between SIGTERM and SIGKILL when the deadline fires.
 ///   - onSpawn: the child's pid, once, after the launch and before the wait.
 /// - Throws: ``ShellError/launchFailed(args:underlying:)``. A deadline that
@@ -59,7 +59,7 @@ struct ChildExit: Sendable {
 ///   captured path must finish draining before it decides.
 ///
 /// deliberately NOT `@concurrent`, although it is this
-/// function that calls `process.run`. Its `process` parameter is a
+/// function that calls `process.run()`. Its `process` parameter is a
 /// non-`Sendable` `Process` that the caller keeps using afterwards, so an
 /// explicit hop here would have to send a value that is in the caller's region.
 /// It does not need one: both call sites — `TimedShellExecutor.spawnAndWait` and

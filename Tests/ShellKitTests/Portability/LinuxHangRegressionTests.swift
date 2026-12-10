@@ -31,11 +31,11 @@ struct LinuxHangRegressionTests {
 
     // MARK: - Hang 1: the SIGKILL escalation was Darwin-only
 
-    /// `InteractiveProcess.terminate` promises, in its own doc comment,
+    /// `InteractiveProcess.terminate()` promises, in its own doc comment,
     /// "Close stdin, SIGTERM, wait terminationGrace, SIGKILL if still alive, and
     /// reap." Until 2026-11-15 the SIGKILL step was inside
     /// `#if canImport(Darwin)`, so on Linux a child that ignores SIGTERM was
-    /// never killed — and the `process.waitUntilExit` on the next line blocked
+    /// never killed — and the `process.waitUntilExit()` on the next line blocked
     /// forever, with no timeout above it.
     ///
     /// `trap "" TERM` makes the child ignore SIGTERM, which is what a shell, an
@@ -91,7 +91,7 @@ struct LinuxHangRegressionTests {
     /// The cascade this prevents is documented in `TimedShellExecutor` as the
     /// root cause that defeated five consecutive PRs (#585 → #596 → #657 → #714
     /// → #719): without close-on-exec, child N+1 inherits the write end of child
-    /// N's pipe, so `readDataToEndOfFile` on pipe N waits for an unrelated
+    /// N's pipe, so `readDataToEndOfFile()` on pipe N waits for an unrelated
     /// process to exit.
     ///
     /// corelibs-foundation's `Pipe` does not set `O_CLOEXEC` either, so Linux

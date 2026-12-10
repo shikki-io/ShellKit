@@ -16,7 +16,7 @@ import Foundation
 /// Mark a file descriptor close-on-exec, so it is not inherited by any child we
 /// spawn after this point.
 ///
-/// This is what keeps `readDataToEndOfFile` on child N's pipe from waiting on
+/// This is what keeps `readDataToEndOfFile()` on child N's pipe from waiting on
 /// children N+1… to close their inherited copy of the write end. Without it, one
 /// slow sibling holds the reader open and the parent blocks on EOF that can
 /// never arrive.

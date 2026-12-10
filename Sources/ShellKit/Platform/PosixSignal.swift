@@ -64,7 +64,7 @@ func posixKill(_ pid: pid_t, _ signal: Int32) -> Int32 {
 /// one spelling on every OS.
 ///
 /// Graceful stop is **not** this function and never was: that is
-/// `Foundation.Process.terminate`, which sends `SIGTERM`. Both of this
+/// `Foundation.Process.terminate()`, which sends `SIGTERM`. Both of this
 /// package's call sites try that first, wait out a grace period, and only then
 /// call this.
 @discardableResult

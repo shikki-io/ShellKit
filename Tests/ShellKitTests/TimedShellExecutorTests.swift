@@ -279,10 +279,10 @@ final class TimedShellExecutorTests: XCTestCase {
 
     ///
     /// Fast children (e.g. /usr/bin/true) can exit between posix_spawn returning
-    /// and the old `Task.detached { waitUntilExit }` subscribing to kqueue.
+    /// and the old `Task.detached { waitUntilExit() }` subscribing to kqueue.
     /// With the code: ~1/50 iterations would hang indefinitely.
     /// With the all 50 return cleanly — terminationHandler is set
-    ///                     on the Process object before proc.run so exit cannot
+    ///                     on the Process object before proc.run() so exit cannot
     ///                     be missed regardless of timing.
     func testNSTaskKqueueRaceFastChild() async throws {
         let executor = TimedShellExecutor(maxConcurrent: 1)
@@ -299,9 +299,9 @@ final class TimedShellExecutorTests: XCTestCase {
 
     ///
     /// Reproduces the actor-mailbox starvation pattern that snuck past the original 8/8
-    /// test suite. The bug: `defer { Task { await self.semaphore.signal } }` queues on
+    /// test suite. The bug: `defer { Task { await self.semaphore.signal() } }` queues on
     /// the actor mailbox. Under load (many concurrent callers, semaphore limit 4) those
-    /// signal Tasks pile up behind the pending wait callers and may never execute.
+    /// signal Tasks pile up behind the pending wait() callers and may never execute.
     ///
     /// With the bug:  hangs permanently (deadlock in actor mailbox queue)
     /// With the fix:  completes in <10s (20 echo calls at 4-concurrency → ~5 batches)

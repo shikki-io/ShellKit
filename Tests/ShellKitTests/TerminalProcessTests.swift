@@ -24,7 +24,7 @@ import Testing
 /// SIGWINCH cannot overlap each other.
 ///
 /// SIGWINCH is also the only signal whose round trip is safe to assert at all:
-/// its default disposition is *ignore*, so `kill(getpid, …)` cannot kill the
+/// its default disposition is *ignore*, so `kill(getpid(), …)` cannot kill the
 /// test runner even if the implementation is broken. With a lethal signal a
 /// broken implementation would take the whole suite down instead of failing one
 /// test.

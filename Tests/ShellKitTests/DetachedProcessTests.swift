@@ -33,7 +33,7 @@ final class DetachedProcessTests: XCTestCase {
 
     /// Removes every directory ``scratch(_:)`` created, and ASSERTS each is gone.
     ///
-    /// The assertion is the point. `tearDownWithError` failing is a test
+    /// The assertion is the point. `tearDownWithError()` failing is a test
     /// failure in XCTest, so a removal that silently stops working — a `try?`
     /// swallowing an error, a sandbox path that moved — reds this suite instead
     /// of quietly leaking again. Internal rather than private so the test below
@@ -53,20 +53,20 @@ final class DetachedProcessTests: XCTestCase {
     /// ACCEPTANCE for the scratch-directory change: cleanup is asserted by a
     /// test, not promised by a comment.
     ///
-    /// It drives the REAL `scratch(_:)` and the REAL `removeScratchDirs`, so
+    /// It drives the REAL `scratch(_:)` and the REAL `removeScratchDirs()`, so
     /// what it proves is the path every other test takes rather than a
     /// re-implementation of it. Delete the `removeScratchDir` call from
-    /// `removeScratchDirs` and this test fails on the last assertion; replace
+    /// `removeScratchDirs()` and this test fails on the last assertion; replace
     /// `TestScratch` with a loose `/tmp` path and it fails on `isInsideSandbox`.
     ///
     /// It runs on `self`, and that is not a compromise — XCTest constructs a
     /// FRESH test-case instance for every test method, so `createdDirs` is
     /// already empty here and `self` IS the second instance this test used to
-    /// build by hand. The explicit `DetachedProcessTests` it replaces was also
+    /// build by hand. The explicit `DetachedProcessTests()` it replaces was also
     /// Darwin-only: swift-corelibs-xctest declares `XCTestCase.init(name:testClosure:)`
     /// and NO no-argument initialiser, so that one line failed to compile the
-    /// whole test target on Linux. Calling `removeScratchDirs` here and again
-    /// from `tearDownWithError` is safe: it clears its own record, so the
+    /// whole test target on Linux. Calling `removeScratchDirs()` here and again
+    /// from `tearDownWithError()` is safe: it clears its own record, so the
     /// second call has nothing left to do.
     func testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown() throws {
         let file = try scratch("probe.log")

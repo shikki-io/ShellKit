@@ -7,7 +7,7 @@ import Foundation
 
 ///  the bound a run is given, INCLUDING "none".
 ///
-///   lists 27 raw `Process` sites as "no wrapper fits". Ten of them
+///   lists 27 raw `Process()` sites as "no wrapper fits". Ten of them
 ///  are the same shape: a captured run with NO honest deadline — MLX inference,
 ///  `notarytool --wait`, `xcrun stapler`, the test and scope runners, `apt` /
 ///  `brew`, `swift build`, a provider session. Every one of those is "however
@@ -44,7 +44,7 @@ import Foundation
 /// the post-exit drain grace, the `FD_CLOEXEC` cascade fix, the concurrency cap
 /// and — since 0.11.0 — SIGTERM-then-SIGKILL on cancellation all still apply.
 /// An unbounded run is still stoppable two ways: cancel the task, or hold a
-/// ``ProcessStopRequest`` and call ``ProcessStopRequest/stop``. That pairing
+/// ``ProcessStopRequest`` and call ``ProcessStopRequest/stop()``. That pairing
 /// is not optional politeness. An unbounded run that could not be stopped would
 /// be a way to leak a child for the life of the host, which is why the
 /// cancellation defect is fixed in the same release that adds this type.

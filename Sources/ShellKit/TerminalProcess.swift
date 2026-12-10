@@ -10,7 +10,7 @@ import Foundation
 
 ///  a run ATTACHED to the caller's terminal.
 ///
-///  Thirteen of the 27 raw `Process` sites in  are this one shape:
+///  Thirteen of the 27 raw `Process()` sites in  are this one shape:
 ///  `tmux attach`, `fzf` pickers, TUI binaries, an emacs-like app, renders,
 ///  `shi doctor --fix` writing to the terminal, `swift package edit`. None of
 ///  them wants its output captured — the whole point is that the child draws on
@@ -20,7 +20,7 @@ import Foundation
 ///  here: `TimedShellExecutor` gives the child pipes and `/dev/null` for stdin,
 ///  so a TUI sees no terminal and a picker reads EOF; `DetachedProcess` points
 ///  both streams at a file or the null device by design and never waits.
-///  So each site hand-rolled `Process` and lost the deadline, the
+///  So each site hand-rolled `Process()` and lost the deadline, the
 ///  SIGTERM→SIGKILL escalation and the kqueue exit fix with it.
 ///
 /// How a terminal-attached run ended.

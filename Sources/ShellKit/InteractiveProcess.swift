@@ -146,7 +146,7 @@ public enum ExecutableResolver {
 /// - teardown is one function: close stdin, SIGTERM, grace, SIGKILL, and
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
-///   ``Process/forceKill``.
+///   ``Process/forceKill()``.
 /// ##
 ///
 /// is deliberately different: **this type is not converted to an actor.**
@@ -178,7 +178,7 @@ public final class InteractiveProcess: Sendable {
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
     /// type's own `NSLock`: one lock, one justification,
     private let tornDownBox = LockedState(false)
-    /// Set once `run` succeeded. `waitUntilExit` on a Process that never
+    /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
     /// launched blocks forever — the first version of this type hung the
     /// whole test bundle from `deinit` after a failed spawn.
     private let launchedBox = LockedState(false)

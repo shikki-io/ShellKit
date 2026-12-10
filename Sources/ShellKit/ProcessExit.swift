@@ -53,14 +53,14 @@ extension Process {
     }
 
     /// Block until the child has exited and return its status.
-    /// Linux: polls the kernel as well, because `waitUntilExit` inherits the
+    /// Linux: polls the kernel as well, because `waitUntilExit()` inherits the
     /// Foundation lag described above. Darwin and Windows: polls `isRunning`.
     ///
-    /// Not `waitUntilExit` on Darwin: it spins the CURRENT run loop, and
-    /// `DetachedProcess.exitCode` calls this from a GCD worker thread, which
+    /// Not `waitUntilExit()` on Darwin: it spins the CURRENT run loop, and
+    /// `DetachedProcess.exitCode()` calls this from a GCD worker thread, which
     /// has none. Measured 2026-11-13 (ShellKit gate, two runs): the
     /// `DetachedProcessTests` xctest sat at 0% CPU in
-    /// `exitCode -> waitForExit -> waitUntilExit` for 10 minutes and for
+    /// `exitCode() -> waitForExit() -> waitUntilExit()` for 10 minutes and for
     /// 9 h 40 min, long after the child had exited. Polling `isRunning` needs no
     /// run loop: Foundation's reaper flips it from its own dispatch source.
     func waitForExit() -> Int32 {
@@ -88,9 +88,9 @@ extension Process {
     /// named once here because the platforms spell it differently:
     ///
     /// - POSIX: `SIGKILL`, which cannot be caught, blocked or ignored.
-    ///   `Process.terminate` is `SIGTERM`, which can be all three.
+    ///   `Process.terminate()` is `SIGTERM`, which can be all three.
     /// - Windows: `TerminateProcess`. There are no signals at all, so
-    ///   `Process.terminate` on Windows *already is* `TerminateProcess` —
+    ///   `Process.terminate()` on Windows *already is* `TerminateProcess` —
     ///   the graceful step does not exist and this call is the same kernel
     ///   operation reached a second time. Calling it after the grace period
     ///   is therefore harmless, not redundant: the child may have exited on

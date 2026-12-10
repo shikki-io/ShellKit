@@ -24,7 +24,7 @@ import Foundation
 ///         from graceful and NEVER labels a hard kill graceful. This is the
 ///         load-bearing half — the contract is honest reporting, not uniform
 ///         behaviour.
-///      4. macOS/Linux: graceful is Foundation.Process.terminate (SIGTERM),
+///      4. macOS/Linux: graceful is Foundation.Process.terminate() (SIGTERM),
 ///         then SIGKILL after the deadline.
 ///
 ///  Why the type ships now, before any Windows target exists: the type IS the
