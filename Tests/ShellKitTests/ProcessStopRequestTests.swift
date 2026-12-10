@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import ShellKit
 
-/// Addition 3 of 0.11.0 — early stop.
+/// early stop.
 ///
-/// The three sites in shikki#2027 that need this read a stream until THEY have
+/// The three sites in  that need this read a stream until THEY have
 /// enough: `MCPProbeRunner` (the JSON-RPC response frame is complete),
 /// `LSPClient` (a daemon that exits when the client says so), `ReviewDiffSource`
 /// (a byte cap). None could say so through `runStreaming`, whose sinks return
@@ -33,8 +33,6 @@ struct ProcessStopRequestTests {
         let spawned = LockedState<Int32?>(nil)
         let seen = LockedState(Data())
 
-        // Emits a line, then would sit there for two minutes. Only a stop ends
-        // this: there is no deadline and the child never reaches EOF on its own.
         let result = try await sut.runStreaming(
             [HostPath.sh, "-c", "echo enough; sleep 120"],
             deadline: .unbounded,
@@ -58,12 +56,8 @@ struct ProcessStopRequestTests {
     @Test("the outcome is reported honestly: a child that ignores SIGTERM is hardTerminated")
     func aChildThatIgnoresSigtermIsReportedAsKilled() async throws {
         let sut = TimedShellExecutor()
-        // grace 0.3 s so the test does not wait a full second for the escalation.
         let stop = ProcessStopRequest(grace: 0.3)
 
-        // `trap '' TERM` makes SIGTERM a no-op in the shell, so only SIGKILL ends
-        // it. This is the case `ProcessStopOutcome` exists for: the child's
-        // cleanup did NOT run, and nothing may report the stop as graceful.
         _ = try await sut.runStreaming(
             [HostPath.sh, "-c", "trap '' TERM; echo armed; sleep 120"],
             deadline: .unbounded,
@@ -71,7 +65,6 @@ struct ProcessStopRequestTests {
             onStdout: { _ in stop.stop() }
         )
 
-        // The ladder finishes on a detached task; wait for it to record.
         let deadline = Date().addingTimeInterval(Self.window)
         while stop.outcome == nil, Date() < deadline {
             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -105,9 +98,6 @@ struct ProcessStopRequestTests {
         let stop = ProcessStopRequest()
         let spawned = LockedState<Int32?>(nil)
 
-        // Pressed before the call: nothing exists to signal yet, so the request
-        // must remember and deliver at `attach`. Without that, this child runs
-        // for two minutes with the button already pressed.
         stop.stop()
         #expect(stop.isRequested)
 
@@ -138,7 +128,6 @@ struct ProcessStopRequestTests {
         while stop.outcome == nil, Date() < deadline {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
-        // One outcome, and never `nil` read as "it stopped nicely".
         #expect(stop.outcome != nil)
     }
 

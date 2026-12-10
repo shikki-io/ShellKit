@@ -2,27 +2,27 @@
 //  TerminalProcess.swift
 //  ShellKit
 //
-//  Addition 4 of 0.11.0 — a run ATTACHED to the caller's terminal.
-//
-//  Thirteen of the 27 raw `Process()` sites in shikki#2027 are this one shape:
-//  `tmux attach`, `fzf` pickers, TUI binaries, an emacs-like app, renders,
-//  `shi doctor --fix` writing to the terminal, `swift package edit`. None of
-//  them wants its output captured — the whole point is that the child draws on
-//  the operator's screen and reads the operator's keys.
-//
-//  ShellKit had no primitive for it, and every existing one is actively wrong
-//  here: `TimedShellExecutor` gives the child pipes and `/dev/null` for stdin,
-//  so a TUI sees no terminal and a picker reads EOF; `DetachedProcess` points
-//  both streams at a file or the null device by design and never waits.
-//  So each site hand-rolled `Process()` and lost the deadline, the
-//  SIGTERM→SIGKILL escalation and the kqueue exit fix with it.
-//
 
 import CoreKit
 import Foundation
 
 // MARK: - TerminalRunResult
 
+///  a run ATTACHED to the caller's terminal.
+///
+///  Thirteen of the 27 raw `Process()` sites in  are this one shape:
+///  `tmux attach`, `fzf` pickers, TUI binaries, an emacs-like app, renders,
+///  `shi doctor --fix` writing to the terminal, `swift package edit`. None of
+///  them wants its output captured — the whole point is that the child draws on
+///  the operator's screen and reads the operator's keys.
+///
+///  ShellKit had no primitive for it, and every existing one is actively wrong
+///  here: `TimedShellExecutor` gives the child pipes and `/dev/null` for stdin,
+///  so a TUI sees no terminal and a picker reads EOF; `DetachedProcess` points
+///  both streams at a file or the null device by design and never waits.
+///  So each site hand-rolled `Process()` and lost the deadline, the
+///  SIGTERM→SIGKILL escalation and the kqueue exit fix with it.
+///
 /// How a terminal-attached run ended.
 ///
 /// There is no `stdout`/`stderr` here, and that absence is the type's main
@@ -83,12 +83,6 @@ public enum TerminalAttachment: Sendable {
     func apply(to process: Process) {
         switch self {
         case .inherited:
-            // Left nil ON PURPOSE, and this is the whole mechanism: Foundation
-            // inherits the parent's stdin/stdout/stderr for a nil
-            // `standardInput`/`standardOutput`/`standardError`. Assigning
-            // `FileHandle.standardOutput` instead would hand Foundation a
-            // process-wide singleton whose lifetime we do not own, to get a
-            // result we already have.
             break
         case .handles(let stdin, let stdout, let stderr):
             process.standardInput = stdin ?? FileHandle.nullDevice
@@ -115,7 +109,7 @@ public enum TerminalAttachment: Sendable {
 /// ## No concurrency cap, deliberately
 ///
 /// ``TimedShellExecutor`` caps parallel children at 4 to keep GCD's thread usage
-/// below its soft limit (H7). This has no cap: only one child can meaningfully
+/// below its soft limit. This has no cap: only one child can meaningfully
 /// own a terminal at a time, and queueing a `tmux attach` behind three captured
 /// `git` calls would hang the operator's screen on unrelated work.
 ///
@@ -151,6 +145,16 @@ public enum TerminalProcess {
     ///   ``ShellError/timeout(args:limit:)`` when a deadline fires, or
     ///   `CancellationError` when the task is cancelled. In all three the child
     ///   is stopped first.
+    ///
+    /// `@concurrent`. A static member of an `enum` is
+    /// nonisolated, so under 6.2's `NonisolatedNonsendingByDefault` this body
+    /// would run on the caller's executor. A `@MainActor` caller would then
+    /// perform `posix_spawn`, install the `sigaction` dispositions through
+    /// ``SignalForwarder`` — a PROCESS-WIDE change — and hold the main actor
+    /// for as long as the child owns the terminal, which for the interactive
+    /// child this type exists to run is unbounded. The inheritance this type
+    /// grants is of file descriptors, never of the caller's actor.
+    @concurrent
     public static func run(
         _ args: [String],
         cwd: String? = nil,
@@ -165,14 +169,10 @@ public enum TerminalProcess {
         let process = makeChildProcess(ChildSpec(args: args, cwd: cwd, env: env))
         attachment.apply(to: process)
 
-        // One request governs this child whether or not the caller wanted a
-        // handle: cancellation needs something to press.
         let request = stop ?? ProcessStopRequest()
         let pid = LockedState<Int32?>(nil)
         let forwarder = SignalForwarder(signals: forwardedSignals, pid: pid)
 
-        // On EVERY path out, including a throw: leaving SIG_IGN behind would
-        // make this process deaf to Ctrl-C for the rest of its life.
         defer { forwarder.remove() }
 
         let exit = try await withTaskCancellationHandler {
@@ -183,10 +183,6 @@ public enum TerminalProcess {
                 stop: request,
                 onSpawn: { spawnedPid in
                     pid.withLock { $0 = spawnedPid }
-                    // AFTER the spawn, never before: an ignored disposition is
-                    // INHERITED across exec, so installing first would hand the
-                    // child a process that cannot be Ctrl-C'd. Measured; see
-                    // `SignalForwarder`.
                     forwarder.install()
                     onSpawn?(spawnedPid)
                 }
@@ -204,10 +200,6 @@ public enum TerminalProcess {
         if let limit = exit.firedLimit {
             throw ShellError.timeout(args: args, limit: limit)
         }
-        // A cancelled run reports the cancellation rather than an exit code that
-        // is really "killed by SIGTERM". Ordered after the deadline check for
-        // the reason `spawnAndWait` gives: a limit that fired is the more
-        // specific fact.
         try Task.checkCancellation()
 
         return result

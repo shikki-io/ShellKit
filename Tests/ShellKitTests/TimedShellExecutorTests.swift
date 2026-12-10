@@ -2,11 +2,6 @@ import CoreKitTestSupport
 import XCTest
 @testable import ShellKit
 
-// The existence probe below calls `kill(pid, 0)` and reads `errno`/`ESRCH`, so
-// this file needs a libc. All THREE arms, not two: the chain said Darwin/Glibc
-// until 2026-11-15, which is nothing on the static musl triple the fleet ships —
-// and the musl cross gate builds the library only, so it could never report a
-// test target that fails to compile. Caught by this suite's own rule 2.
 #if canImport(Darwin)
     import Darwin
 #elseif canImport(Glibc)
@@ -17,25 +12,9 @@ import XCTest
 
 // MARK: - TimedShellExecutorTests
 
-//
-// Scope: ShikkiShellExecutor
-// Tests cover the four mandatory cases from the W1 spec:
-//   1. 64KB stdout does NOT deadlock (H6 fix)
-//   2. 5s sleep with 2s timeout → throws timeout in ≤3s (H1/H3 fix)
-//   3. 134 parallel calls saturate at 4 concurrent (H7 fix)
-//   4. Timeout actually SIGKILLs — process is gone after timeout
-
 final class TimedShellExecutorTests: XCTestCase {
 
     // MARK: - Scratch space
-    //
-    // These two pid files WERE already cleaned, by a `defer` beside each
-    // declaration — unlike `DetachedProcessTests`, this file never leaked. What
-    // it did do is write into `NSTemporaryDirectory()` directly, which puts the
-    // path outside the per-run sandbox `TestScratch` manages and so outside
-    // anything `sweep` or `isInsideSandbox` can reason about. Both now go
-    // through `TestScratch`, and the per-declaration `defer`s are gone: the
-    // teardown below is the single owner of removal.
     private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
     private var createdDirs: [URL] = []
 
@@ -59,7 +38,7 @@ final class TimedShellExecutorTests: XCTestCase {
         createdDirs.removeAll()
     }
 
-    // MARK: - 1. Large stdout does not deadlock (H6 fix)
+    // MARK: - 1. Large stdout does not deadlock
 
     ///
     /// Pipe buffer on macOS is 64KB. Writing more without a concurrent reader
@@ -67,7 +46,6 @@ final class TimedShellExecutorTests: XCTestCase {
     /// TimedShellExecutor drains in parallel Tasks, so this should complete.
     func testLargeStdoutNoDeadlock() async throws {
         let executor = TimedShellExecutor(maxConcurrent: 4)
-        // Generate 128KB of output via `dd` — well above the 64KB pipe limit.
         let result = try await executor.run(
             ["dd", "if=/dev/zero", "bs=1024", "count=128"],
             cwd: nil,
@@ -75,12 +53,11 @@ final class TimedShellExecutorTests: XCTestCase {
             timeout: 10,
             stdin: nil
         )
-        // dd exits 0 and produces 128KB on stdout (binary zeros).
         XCTAssertEqual(result.exitCode, 0)
         XCTAssertGreaterThanOrEqual(result.stdout.count, 128 * 1024)
     }
 
-    // MARK: - 2. Timeout fires and throws (H1/H3 fix)
+    // MARK: - 2. Timeout fires and throws
 
     ///
     /// A 5s sleep with a 2s timeout should throw ShellError.timeout in ≤3s.
@@ -99,14 +76,13 @@ final class TimedShellExecutorTests: XCTestCase {
             XCTFail("Expected ShellError.timeout but run() returned normally")
         } catch ShellError.timeout(let args, let limit) {
             let elapsed = Date().timeIntervalSince(start)
-            // Should complete within timeout + grace (2s + 1s) + 0.5s scheduling margin
             XCTAssertLessThanOrEqual(elapsed, 4.0, "Timeout took too long: \(elapsed)s")
             XCTAssertEqual(limit, 2.0)
             XCTAssertTrue(args.contains("sleep"))
         }
     }
 
-    // MARK: - 3. Bounded concurrency (H7 fix)
+    // MARK: - 3. Bounded concurrency
 
     ///
     /// Firing 134 concurrent calls into a maxConcurrent:4 executor should
@@ -115,8 +91,6 @@ final class TimedShellExecutorTests: XCTestCase {
     /// bounded concurrency (not sequential, not all-parallel).
     func testBoundedConcurrency() async throws {
         let executor = TimedShellExecutor(maxConcurrent: 4)
-        // Use 20 calls (fast, each ~10ms) to verify no deadlock and completion.
-        // Full 134 would take too long for a unit test; 20 exercises the semaphore.
         let callCount = 20
         let results: [ShellCommandResult] = try await withThrowingTaskGroup(of: ShellCommandResult.self) { group in
             for _ in 0..<callCount {
@@ -150,10 +124,6 @@ final class TimedShellExecutorTests: XCTestCase {
     func testSigkillTerminatesProcess() async throws {
         let executor = TimedShellExecutor(maxConcurrent: 4)
 
-        // We need the PID. Use a workaround: launch a known-slow process,
-        // capture its PID via a pipe before timeout fires.
-        //
-        // Strategy: write PID to a temp file via sh -c, then timeout.
         let pidFile = try scratchFilePath("pid.txt")
 
         do {
@@ -165,24 +135,16 @@ final class TimedShellExecutorTests: XCTestCase {
                 stdin: nil
             )
             XCTFail("Expected timeout")
-        } catch ShellError.timeout {
-            // Expected path.
-        }
+        } catch ShellError.timeout {}
 
-        // Wait a moment for process table cleanup (reaping takes <100ms).
         try await Task.sleep(nanoseconds: 200_000_000)
 
-        // Read the PID written by the child.
         guard let pidStr = try? String(contentsOfFile: pidFile, encoding: .utf8),
               let pid = Int32(pidStr.trimmingCharacters(in: .whitespacesAndNewlines))
         else {
-            // If the file wasn't written (process killed before writing), test passes —
-            // the process never got to run, so it can't be hanging.
             return
         }
 
-        // kill(pid, 0) returns 0 if the process exists, -1 with errno=ESRCH if not.
-        // A zombie still answers 0 — give reaping another moment.
         if !Self.isGone(pid) {
             try await Task.sleep(nanoseconds: 500_000_000)
             if !Self.isGone(pid) {
@@ -209,7 +171,6 @@ final class TimedShellExecutorTests: XCTestCase {
             )
             XCTFail("Expected ShellError.timeout")
         } catch ShellError.timeout {
-            // SIGTERM is ignored, so the error only arrives after the 1s grace + SIGKILL.
             let elapsed = Date().timeIntervalSince(start)
             XCTAssertLessThan(elapsed, 10, "the timeout must not wait for the child's 30s")
             XCTAssertGreaterThanOrEqual(elapsed, 1.9, "SIGTERM is ignored, so 1s timeout + 1s grace must pass before SIGKILL")
@@ -218,7 +179,6 @@ final class TimedShellExecutorTests: XCTestCase {
         guard let pidText = try? String(contentsOfFile: pidFile, encoding: .utf8),
               let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines))
         else { return XCTFail("the child never wrote its pid — it did not run") }
-        // Reaping trails the exit by a moment; wait for the strict condition.
         for _ in 0..<100 where kill(pid, 0) == 0 {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -271,7 +231,6 @@ final class TimedShellExecutorTests: XCTestCase {
             stdin: nil
         )
         let elapsed = Date().timeIntervalSince(start)
-        // Should complete fast (env exits with 127 for unknown commands)
         XCTAssertLessThan(elapsed, 2.0, "Unknown command took too long: \(elapsed)s")
         XCTAssertNotEqual(result.exitCode, 0, "Expected non-zero exit for unknown command")
     }
@@ -316,13 +275,13 @@ final class TimedShellExecutorTests: XCTestCase {
         XCTAssertEqual(code, 7)
     }
 
-    // MARK: - 9. W1.3 NSTask kqueue EVFILT_PROC race — terminationHandler wired before run()
+    // MARK: - 9. NSTask kqueue EVFILT_PROC race — terminationHandler wired before run()
 
     ///
     /// Fast children (e.g. /usr/bin/true) can exit between posix_spawn returning
     /// and the old `Task.detached { waitUntilExit() }` subscribing to kqueue.
-    /// With the W1.2 code: ~1/50 iterations would hang indefinitely.
-    /// With the W1.3 fix:  all 50 return cleanly — terminationHandler is set
+    /// With the code: ~1/50 iterations would hang indefinitely.
+    /// With the all 50 return cleanly — terminationHandler is set
     ///                     on the Process object before proc.run() so exit cannot
     ///                     be missed regardless of timing.
     func testNSTaskKqueueRaceFastChild() async throws {
@@ -336,7 +295,7 @@ final class TimedShellExecutorTests: XCTestCase {
                           "50 /usr/bin/true took \(elapsed)s — NSTask kqueue race regression (W1.3 fix missing?)")
     }
 
-    // MARK: - 10. W1.1 Semaphore signal under actor-mailbox load (H7.1 regression test)
+    // MARK: - 10. Semaphore signal under actor-mailbox load (regression test)
 
     ///
     /// Reproduces the actor-mailbox starvation pattern that snuck past the original 8/8
@@ -353,14 +312,10 @@ final class TimedShellExecutorTests: XCTestCase {
     ///   - semaphore limit 2 (not 4): starves faster — 18 waiters vs 16.
     ///   - Wall-clock assertion <15s: conservative; 20 echo calls complete in <1s normally.
     func testSemaphoreSignalUnderActorMailboxLoad() async throws {
-        // Use limit:2 to maximise waiter count (20 callers - 2 permits = 18 waiters).
         let executor = TimedShellExecutor(maxConcurrent: 2)
         let concurrency = 20
         let wallStart = Date()
 
-        // Spawn all 20 callers as Task.detached BEFORE awaiting any —
-        // this guarantees all 20 are enqueued on the cooperative pool simultaneously,
-        // maximising the actor mailbox depth at the critical moment.
         var handles: [Task<Void, Error>] = []
         handles.reserveCapacity(concurrency)
 
@@ -377,30 +332,19 @@ final class TimedShellExecutorTests: XCTestCase {
             handles.append(handle)
         }
 
-        // Await all — if any signal() never fires, this hangs forever.
         for handle in handles {
             try await handle.value
         }
 
         let elapsed = Date().timeIntervalSince(wallStart)
-        // 15s wall-clock limit: generous for a loaded machine.
-        // 20 echo calls at maxConcurrent:2 → 10 serial batches × ~5ms = ~50ms normal.
-        // Any value >15s indicates starvation.
         XCTAssertLessThan(elapsed, 15.0,
                           "Semaphore signal starvation detected: \(elapsed)s (expected <15s). " +
                               "Actor-mailbox starvation — Task.detached fix may be missing.")
     }
 
-    // MARK: - W1.4 bounded post-exit drains (mop-gh hang, shikki @db c6e806e7)
+    // MARK: - bounded post-exit drains
 
     func testHolderGrandchildDoesNotHangPostExitDrain() async throws {
-        // A child that exits immediately but leaves a backgrounded grandchild
-        // holding the inherited stdout write-end. Pipe EOF then waits for the
-        // GRANDCHILD (30s here — indefinitely for a daemonized helper), and
-        // the post-exit `await stdoutData` had no bound because the timeout
-        // watchdog is cancelled once the child's exit resumes the
-        // continuation. Live-sampled root cause of `shi mop` hanging on its
-        // gh leg (TimedShellExecutor.swift readDataToEndOfFile frame).
         let executor = TimedShellExecutor()
         let start = Date()
         let result = try await executor.run(

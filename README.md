@@ -5,6 +5,18 @@ Canonical async subprocess primitives for the shikki ecosystem.
 Extracted from `Sources/ShiKit/Shell/` per `features/shellkit-hoist-2026-06-04.md` W1.
 Leaf package: Foundation only. Zero shikki / ShiKit deps.
 
+## Requirements
+
+Swift 6.2 or newer (`swift-tools-version: 6.2`, Swift 6 language mode, with
+`NonisolatedNonsendingByDefault` and `InferIsolatedConformances` enabled).
+Deployment target: macOS 14. Linux is covered by CI; Windows is not claimed —
+see the comment in `Package.swift`.
+
+Because a nonisolated `async` function now runs on its caller's executor, the
+two spawn paths that must not be inherited onto a caller's actor —
+`TimedShellExecutor.spawnAndWait` and `TerminalProcess.run` — are `@concurrent`.
+Everything else either lives in an actor or is reached from one of those.
+
 ## Types
 
 | Type | Role |

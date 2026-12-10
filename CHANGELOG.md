@@ -3,6 +3,49 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.13.0 — 2026-12-10
+
+MINOR: no API change. **Requires a Swift 6.2 or newer toolchain.**
+
+**Swift 6.2 language mode** (spec 4179a346 W2): `swift-tools-version: 6.2`, with
+`NonisolatedNonsendingByDefault` (SE-0461) and `InferIsolatedConformances`
+(SE-0470) enabled on both targets. No deployment target moved — `platforms` is
+still `[.macOS(.v14)]`, and the Linux/Windows gating is unchanged. The tools
+version is a compiler floor, not an OS one; a consumer on a 6.0 or 6.1
+toolchain can no longer resolve this package.
+
+**`@concurrent` on the two heavy nonisolated paths.** Under SE-0461 a
+nonisolated `async` function runs on its CALLER's executor instead of hopping
+to the concurrent one, so the spawn paths had to say where they belong:
+
+- `TimedShellExecutor.spawnAndWait` — a `static` member, therefore nonisolated
+  even though the actor's `run`/`runStreaming` are not. Without the attribute
+  the pipe creation, the `FD_CLOEXEC` loop, `posix_spawn` and the drain task
+  group would have moved onto the `TimedShellExecutor` actor's own serial
+  executor — the actor that hands out `AsyncSemaphore` permits — serialising
+  the spawns that `maxConcurrent` exists to keep in flight (the H7 fix).
+- `TerminalProcess.run` — a `static` member of an `enum`. A `@MainActor` caller
+  would otherwise have run `posix_spawn`, installed the process-wide
+  `sigaction` dispositions, and held the main actor for as long as the child
+  owned the terminal.
+
+Everything else that spawns or waits is already inside an actor
+(`TimedShellExecutor`, `PipeDrain`, `AsyncSemaphore`), reached from one of the
+two `@concurrent` frames above (`launchAndAwaitExit`, `stopProcessAsync`), or
+already off-executor by construction (`DetachedProcess.exitCode()` waits on a
+global dispatch queue). Each of those carries a comment saying so, so the
+absence of `@concurrent` is a recorded decision rather than an oversight.
+
+**Fix — on Linux, a child spawned from async code could not be sent SIGTERM or SIGWINCH** (#44). A child inherits the signal mask of the thread that spawns it, and libdispatch worker threads block nearly every signal, so it started with them blocked. The mask is now cleared around `run()` at the four spawn sites.
+
+**Fix — on Linux, feeding stdin crashed the process** (#44). The writer closed the pipe from inside Foundation's own handler queue, which traps. Stdin is now written from a plain thread off Darwin, one helper for both executors.
+
+**Fix — `SignalForwarder.remove()` could leave the host's signal disposition reset** (#44). It restored the disposition before libdispatch finished cancelling the source; it now waits for the cancel handler first.
+
+**CI — the Windows workflow admits only a manual run** (#44). A label with no agent is still scheduled, so the pipeline and the pull request status stayed pending behind it. It stays manual until a `windows/amd64` agent is registered.
+
+**Lint — fleet lint 0.4.0** (#41, #43): review rule 24 (no prose `//` inside a code body) is enforced, with the findings that already existed baselined.
+
 ## 0.12.1 — 2026-12-08
 
 PATCH: a deadlock fix, no API change.

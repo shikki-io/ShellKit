@@ -129,8 +129,8 @@ struct LegacyConformerTests {
         let exec: any ShellExecutorProtocol = LegacyConformer()
         let sinkCalled = LockedState(false)
         let result = try await exec.runStreaming(
-            ["true"], cwd: nil, env: nil, timeout: 1, stdin: nil,
-            onStdout: { _ in sinkCalled.withLock { $0 = true } }, onStderr: nil)
+            ["true"],
+            options: ShellStreamOptions(timeout: 1, onStdout: { _ in sinkCalled.withLock { $0 = true } }))
         #expect(result.stdoutString == "legacy")
         #expect(!sinkCalled.withLock { $0 }, "a non-streaming conformer must not pretend to stream")
     }
@@ -147,9 +147,7 @@ extension LegacyConformerTests {
     @Test("the default fallback terminates instead of recursing")
     func defaultDoesNotRecurse() async throws {
         let exec: any ShellExecutorProtocol = LegacyConformer()
-        let result = try await exec.runStreaming(
-            ["true"], cwd: nil, env: nil, timeout: 1, stdin: nil,
-            onStdout: nil, onStderr: nil)
+        let result = try await exec.runStreaming(["true"], options: ShellStreamOptions(timeout: 1))
         #expect(result.stdoutString == "legacy", "the default must reach run(), not itself")
     }
 }
