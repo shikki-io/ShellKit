@@ -14,7 +14,7 @@ struct DetachedProcessGraceTests {
         let elapsed = Date().timeIntervalSince(started)
         #expect(elapsed >= 0.4)
         #expect(elapsed < DetachedProcess.terminationGrace)
-        #expect(kill(child.processIdentifier, 0) != 0)
+        #expect(processIsGone(child.processIdentifier))
     }
 
     @Test("the default grace is unchanged for existing callers")

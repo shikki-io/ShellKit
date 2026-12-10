@@ -337,11 +337,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         if let stdinData = stdin {
             let stdinPipe = Pipe()
             proc.standardInput = stdinPipe
-            stdinPipe.fileHandleForWriting.writeabilityHandler = { handle in
-                handle.write(stdinData)
-                handle.closeFile()
-                handle.writeabilityHandler = nil
-            }
+            feedStdin(stdinData, into: stdinPipe)
         } else {
             proc.standardInput = FileHandle.nullDevice
         }

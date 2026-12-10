@@ -80,7 +80,7 @@ public final class DetachedProcess: Sendable {
             if case .file = output { try? sink.close() }
         }
         do {
-            try proc.run()
+            try withEmptySignalMask { try proc.run() }
         } catch {
             throw ShellError.launchFailed(args: args, underlying: "\(error)")
         }

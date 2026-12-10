@@ -79,11 +79,7 @@ extension TimedShellExecutor {
         if let stdin {
             let stdinPipe = Pipe()
             process.standardInput = stdinPipe
-            stdinPipe.fileHandleForWriting.writeabilityHandler = { handle in
-                handle.write(stdin)
-                handle.closeFile()
-                handle.writeabilityHandler = nil
-            }
+            feedStdin(stdin, into: stdinPipe)
         } else {
             process.standardInput = FileHandle.nullDevice
         }
@@ -96,7 +92,7 @@ extension TimedShellExecutor {
         process.terminationHandler = { _ in exited.signal() }
         defer { stop.detach() }
         do {
-            try process.run()
+            try withEmptySignalMask { try process.run() }
         } catch {
             throw ShellError.launchFailed(args: spec.args, underlying: error.localizedDescription)
         }
