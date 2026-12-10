@@ -133,7 +133,7 @@ func launchAndAwaitExit(
                 resumedBox.claimOnce { continuation.resume(returning: nil) }
             }
             do {
-                try process.run()
+                try withEmptySignalMask { try process.run() }
             } catch {
                 resumedBox.claimOnce {
                     continuation.resume(throwing: ShellError.launchFailed(
