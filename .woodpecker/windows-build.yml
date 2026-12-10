@@ -7,10 +7,15 @@
 # tracked as backlog afb8cd83. Nothing in the README or the CHANGELOG claims
 # Windows support, and nothing should until this pipeline is green.
 #
-# The label below is what keeps it dormant rather than red: with no matching
-# agent the pipeline stays pending instead of running on a Linux or macOS agent
-# and failing for the wrong reason. Registering such an agent is the whole of
-# what this file is waiting for.
+# The label below keeps it from running on a Linux or macOS agent and failing
+# for the wrong reason. But a label alone does not make a workflow dormant: with
+# no matching agent it is still SCHEDULED, so it sits pending forever and the
+# pipeline and the pull request status stay pending with it. Measured on
+# ci.obyw.one, pipeline 48 of PR 44: fleet-lint and linux-build green, this
+# workflow pending for hours. The `when` below therefore admits only a manual
+# run, so nothing schedules it until it can start. Registering a windows/amd64
+# agent is the whole of what this file is waiting for, and the day it exists the
+# `when` goes back to the commented-out block beneath it.
 #
 # DORMANT IS NOT THE SAME AS HARMLESS, and this file proved it. Every ShellKit
 # pipeline — #2 through #11 on ci.obyw.one — was REJECTED BY THE LINTER before
@@ -26,8 +31,13 @@
 # that word means on this backend, because it does NOT mean a container.
 
 when:
-  event: [pull_request, push, manual]  # manual = the "run pipeline" button
-  branch: [main, develop, "epic/*", "feat/*", "fix/*", "agent/*", "story/*"]
+  - event: manual  # the "run pipeline" button: not scheduled by anything else, see above
+
+# Restore this, and delete the block above, once a windows/amd64 agent is registered:
+#
+# when:
+#   event: [pull_request, push, manual]
+#   branch: [main, develop, "epic/*", "feat/*", "fix/*", "agent/*", "story/*"]
 
 # A Windows gate must run on a Windows agent. Without a platform label, any
 # connected agent is eligible, whatever its OS or backend.
