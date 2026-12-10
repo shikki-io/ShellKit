@@ -5,8 +5,11 @@ import Testing
 
 /// early stop.
 ///
-/// None could say so through `runStreaming`, whose sinks return `Void`, so each dropped to
-/// a raw `Process`.
+/// The three sites in  that need this read a stream until THEY have
+/// enough: `MCPProbeRunner` (the JSON-RPC response frame is complete),
+/// `LSPClient` (a daemon that exits when the client says so), `ReviewDiffSource`
+/// (a byte cap). None could say so through `runStreaming`, whose sinks return
+/// `Void`, so each dropped to a raw `Process`.
 ///
 /// Every test here asserts the child is GONE, not that the call returned.
 @Suite("ProcessStopRequest — the caller ends the child mid-stream")

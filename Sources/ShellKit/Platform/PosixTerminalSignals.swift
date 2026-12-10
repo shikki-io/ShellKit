@@ -15,6 +15,21 @@ import Foundation
     import WinSDK
 #endif
 
+///  The signals a terminal sends to its foreground job, and the two operations
+///  `TerminalProcess` needs on this process's own dispositions.
+///
+///  WHY IT IS IN Platform/. `Sources/ShellKit/Platform/` is the one subtree where
+///  a platform condition may appear (, by PATH never by filename), and
+///  `PosixSignal.swift` states the house rule this file extends: "This exists so
+///  that NO CALL SITE OUTSIDE Platform/ NAMES SIGKILL." A signal number is a libc
+///  constant, so naming `SIGINT` at a call site drags a libc import along with it
+///  — and that import is what made a previous author reach for
+///  `#if canImport(Darwin)` around the escalation in `InteractiveProcess`, which
+///  turned "SIGKILL if still alive" into "nothing at all" on Linux.
+///
+///  So `TerminalSignal` is a typed table, the same shape `HostPath` gives the
+///  fleet's host binaries, and `TerminalProcess` names no signal itself.
+///
 /// The signals that belong to a terminal and the job attached to it.
 ///
 /// Named rather than spelled, so a caller of
@@ -63,7 +78,7 @@ struct SignalDisposition: Sendable {
 
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         /// The handler `signal(2)` reported. **`nil` means `SIG_DFL`**, not
-        /// "nothing to restore" — see `restore()`.
+        /// "nothing to restore" — see `restore`.
         private let previous: CSignalHandler?
 
         fileprivate init(number: Int32, previous: CSignalHandler?) {
@@ -123,7 +138,7 @@ typealias CSignalHandlerInput = @convention(c) (Int32) -> Void
 ///
 /// `SIGKILL` and `SIGSTOP` are neither catchable nor ignorable: `signal(2)`
 /// refuses them with `SIG_ERR`. A number outside `1..<NSIG` is not a signal at
-/// all. Asked as a predicate rather than discovered from a failed `signal()`
+/// all. Asked as a predicate rather than discovered from a failed `signal`
 /// call, because the failure value is a sentinel function pointer that Swift
 /// cannot compare without an `unsafeBitCast`.
 func isIgnorableSignal(_ number: Int32) -> Bool {
@@ -164,7 +179,7 @@ func ignoreSignal(_ number: Int32) -> SignalDisposition? {
 /// Install `handler` as this process's disposition for `number`, reporting what
 /// was there before.
 ///
-/// This exists for ONE reason: ``SignalDisposition/restore()`` promises to put a
+/// This exists for ONE reason: ``SignalDisposition/restore`` promises to put a
 /// host's own handler back rather than reset to `SIG_DFL`, and that promise is
 /// only assertable from a test that first installs a handler of its own. Without
 /// this seam the test would have to name `signal` and `SIGWINCH` itself, which

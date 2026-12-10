@@ -5,6 +5,21 @@
 
 import Foundation
 
+///  the bound a run is given, INCLUDING "none".
+///
+///   lists 27 raw `Process` sites as "no wrapper fits". Ten of them
+///  are the same shape: a captured run with NO honest deadline — MLX inference,
+///  `notarytool --wait`, `xcrun stapler`, the test and scope runners, `apt` /
+///  `brew`, `swift build`, a provider session. Every one of those is "however
+///  long it legitimately takes", and `TimedShellExecutor.run(timeout:)` demanded
+///  a `TimeInterval`, so each site invented a number.
+///
+///  An invented number is worse than no number. `timeout: 3600` is not a
+///  deadline, it is a guess that reads like a guarantee: too small and a cold
+///  `swift build` on a loaded machine is SIGKILLed halfway through, too large
+///  and the bound protects nothing while still claiming to. The honest options
+///  are a real limit or none, so this type is the two of them and nothing else.
+///
 /// How long a child may run before ShellKit stops it.
 ///
 /// ## Why a type rather than `TimeInterval?`
@@ -29,7 +44,7 @@ import Foundation
 /// the post-exit drain grace, the `FD_CLOEXEC` cascade fix, the concurrency cap
 /// and — since 0.11.0 — SIGTERM-then-SIGKILL on cancellation all still apply.
 /// An unbounded run is still stoppable two ways: cancel the task, or hold a
-/// ``ProcessStopRequest`` and call ``ProcessStopRequest/stop()``. That pairing
+/// ``ProcessStopRequest`` and call ``ProcessStopRequest/stop``. That pairing
 /// is not optional politeness. An unbounded run that could not be stopped would
 /// be a way to leak a child for the life of the host, which is why the
 /// cancellation defect is fixed in the same release that adds this type.

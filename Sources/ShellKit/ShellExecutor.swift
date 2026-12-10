@@ -108,8 +108,11 @@ extension ShellExecutorProtocol {
 
     /// Default: ignore the sinks and delegate to ``run(_:cwd:env:timeout:stdin:)``.
     ///
-    ///  TimedShellExecutor.run -> runStreaming(… sinks: nil)
-    ///  ShellExecutorProtocol.runStreaming -> run(…) ← here
+    /// **This delegates the OPPOSITE way to `TimedShellExecutor`, on purpose.**
+    /// one?"* — in the real executor, yes:
+    ///
+    ///     TimedShellExecutor.run  ->  runStreaming(… sinks: nil)
+    ///     ShellExecutorProtocol.runStreaming  ->  run(…)      ← here
     ///
     /// The directions differ because the PRIMITIVE differs. In
     /// `TimedShellExecutor`, streaming is the general case and `run` is the

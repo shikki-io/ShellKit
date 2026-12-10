@@ -3,10 +3,10 @@ import Testing
 
 @testable import ShellKit
 
-/// `PlatformPaths` exists because the Windows port () found path spellings hardcoded in
-/// three places: a `/` prefix standing for "absolute", a `:` standing for the `PATH`
-/// separator, and a `/` joining a directory to a name. None of the three is right on
-/// Windows.
+/// `PlatformPaths` exists because the Windows port found
+/// path spellings hardcoded in three places: a `/` prefix standing for
+/// "absolute", a `:` standing for the `PATH` separator, and a `/` joining a
+/// directory to a name. None of the three is right on Windows.
 ///
 /// What these tests can and cannot prove, stated plainly: the suite runs on
 /// macOS and on Linux, so they pin the POSIX side and they pin that the

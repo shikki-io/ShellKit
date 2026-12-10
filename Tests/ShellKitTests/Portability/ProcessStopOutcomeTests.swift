@@ -3,8 +3,12 @@ import Foundation
 import Testing
 @testable import ShellKit
 
-/// The behaviour — SIGTERM then SIGKILL — was already right on POSIX; what was missing is
-/// that the caller could not tell which had happened, so a child killed outright read
+/// effort, reported honestly… The result type says 'hard-terminated' versus
+/// 'graceful', and never labels a hard kill graceful."
+///
+/// These tests exercise the half that is load-bearing. The behaviour —
+/// SIGTERM then SIGKILL — was already right on POSIX; what was missing is that
+/// the caller could not tell which had happened, so a child killed outright read
 /// exactly like one that flushed its state and exited.
 ///
 /// Every assertion here runs on macOS, glibc Linux and the static musl triple.
@@ -34,8 +38,10 @@ struct ProcessStopOutcomeTests {
         #expect(!proc.isRunning)
     }
 
-    /// The case the result type exists for: the child ignores SIGTERM, the grace period
-    /// expires, SIGKILL ends it — and the outcome says so.
+    /// The case the result type exists for: the child ignores SIGTERM, the grace
+    /// period expires, SIGKILL ends it — and the outcome says so. Reporting
+    /// `.graceful` here would be the exact fabrication this rule forbids, because the
+    /// child's cleanup provably did not run.
     @Test("a child that ignores SIGTERM reports .hardTerminated, never .graceful")
     func ignoringChildIsHardTerminated() async throws {
         let proc = try InteractiveProcess(
@@ -51,7 +57,7 @@ struct ProcessStopOutcomeTests {
         #expect(!proc.isRunning, "child survived terminate()")
     }
 
-    /// A second `terminate()` reports the truth about the CHILD, not a replay of
+    /// A second `terminate` reports the truth about the CHILD, not a replay of
     /// the first call. It is already gone, so `.alreadyExited`.
     @Test("terminate() is idempotent and the repeat reports .alreadyExited")
     func repeatTerminateReportsAlreadyExited() async throws {
@@ -90,11 +96,12 @@ struct ProcessStopOutcomeTests {
 
     // MARK: - The Windows arm, checked at the source level because it cannot run
 
-    /// On POSIX the tests above prove it by running. On Windows nothing can run yet, so
-    /// this pins the two properties that make the rule hold there:
+    /// The rule is that a hard kill is never labelled graceful. On POSIX the
+    /// tests above prove it by running. On Windows nothing can run yet, so this
+    /// pins the two properties that make the rule hold there:
     ///
     /// 1. the Windows arm of `requestGracefulStop` must not call
-    ///    `process.terminate()` — on Windows that IS `TerminateProcess`, a hard
+    ///    `process.terminate` — on Windows that IS `TerminateProcess`, a hard
     ///    kill, and calling it at the graceful step would make every Windows
     ///    stop report `.graceful`;
     /// 2. `stopProcess` must return `.hardTerminated` whenever no graceful

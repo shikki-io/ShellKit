@@ -73,7 +73,7 @@ final class PipeDrainCancellationTests: XCTestCase {
         try? writer.close()
     }
 
-    // MARK: T3 — value after the drain already finished
+    // MARK: T3 — value() after the drain already finished
 
     func testValueAfterFinishReturnsImmediately() async {
         let (pipe, writer) = makePipe()

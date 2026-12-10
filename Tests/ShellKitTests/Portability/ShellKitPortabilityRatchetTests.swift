@@ -7,10 +7,12 @@ import Testing
 ///
 /// ## Why this file was rewritten on 2026-11-15
 ///
-/// Its first shape scanned for libc QUALIFIERS (`Darwin.kill`), because that was the shape
-/// of the compile error that started the wave. Both arms were empty on Linux: one turned
-/// "SIGKILL if still alive" into nothing, the other reinstated the pipe cascade that
-/// defeated five PRs.
+/// Its first shape scanned for libc QUALIFIERS (`Darwin.kill`), because that was
+/// 308f3d72) found two sites where a *portable* call had been re-guarded behind
+/// `#if canImport(Darwin)` — no qualifier anywhere, so the scan was green on
+/// exactly the defect it existed for. Both arms were empty on Linux: one turned
+/// "SIGKILL if still alive" into nothing, the other reinstated the pipe cascade
+/// that defeated five PRs.
 ///
 /// Then reconciling `main` into `develop` (#22) showed the second shape was
 /// wrong too. It banned EVERY `#if` outside `Platform/`, which this tree cannot
@@ -21,18 +23,25 @@ import Testing
 ///
 /// ## What it bans now, and why exactly this
 ///
-/// bans **Apple-capability** conditions outside `Platform/`: the ones whose other arm is
-/// empty on every non-Apple target, which is what makes a cross build unable to see them.
-/// They are tracked in as debt to move into `Platform/` when the Windows target is built,
+/// bans **Apple-capability** conditions outside `Platform/`: the ones
+/// whose other arm is empty on every non-Apple target, which is what makes a
+/// cross build unable to see them. It does NOT ban a POSIX gate naming all its
+/// libcs, and it does not ban `os(Windows)`, which is a real second
+/// implementation rather than an absent one
+/// says to extend those branches, not replace them. They are tracked in spec
+/// c8fa126c as debt to move into `Platform/` when the Windows target is built,
 /// one row per file.
 ///
-/// Rule 2 is the hole the reconciliation exposed: a POSIX gate written `canImport(Darwin)
-/// || canImport(Glibc)` is **false on musl**, and musl is the only Linux the fleet actually
-/// ships . `v0.6.0` contains zero `canImport(Musl)`, and its Linux CI is native glibc
-/// `swift:6.3-jammy`, so nothing in it could see that its entire Linux implementation was
-/// absent on the shipping target. Eight gates were widened; one of them,
-/// `kernelReportedExitStatus`, could not be widened at all because glibc and musl disagree
-/// on `siginfo_t`'s layout — that is what `Platform/PosixWait.swift` is for.
+/// Rule 2 is the hole the reconciliation exposed: a POSIX gate written
+/// `canImport(Darwin) || canImport(Glibc)` is **false on musl**, and musl is the
+/// only Linux the fleet actually ships (`shi ship --platform linux` produces a
+/// static musl binary, decision 7701c618). `v0.6.0` contains zero
+/// `canImport(Musl)`, and its Linux CI is native glibc `swift:6.3-jammy`, so
+/// nothing in it could see that its entire Linux implementation was absent on
+/// the shipping target. Eight gates were widened; one of them,
+/// `kernelReportedExitStatus`, could not be widened at all because glibc and
+/// musl disagree on `siginfo_t`'s layout — that is what `Platform/PosixWait.swift`
+/// is for.
 @Suite("ShellKit portability ratchet")
 struct ShellKitPortabilityRatchetTests {
     /// The one subtree where a platform condition may appear.

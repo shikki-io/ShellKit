@@ -94,8 +94,9 @@ public enum PlatformPaths {
 
 // MARK: - ExecutableResolver
 
-/// Resolves an executable name to an absolute path the way a shell would — so no consumer
-/// has to hand-roll the `PATH` probe .
+/// Resolves an executable name to an absolute path the way a shell would —
+/// so no consumer has to hand-roll the `PATH` probe (shikki-chat-mcp#5,
+/// `ChildMCPToolCaller.swift:121`).
 public enum ExecutableResolver {
     /// - Parameters:
     ///   - name: an absolute path (returned as-is when executable) or a bare
@@ -145,8 +146,10 @@ public enum ExecutableResolver {
 /// - teardown is one function: close stdin, SIGTERM, grace, SIGKILL, and
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
-///   ``Process/forceKill()``.
+///   ``Process/forceKill``.
 /// ##
+///
+/// is deliberately different: **this type is not converted to an actor.**
 ///
 /// It owns a live `Process` and one precise teardown — close stdin, SIGTERM,
 /// wait ``terminationGrace``, SIGKILL, `waitForExit` to reap — which must run
@@ -160,6 +163,7 @@ public enum ExecutableResolver {
 /// So the resource handle and the teardown stay **synchronous and
 /// resource-owning**, and what moved out is the only thing the lock was
 /// and the reason for it are stated once. This type holds no lock of its own.
+///
 public final class InteractiveProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
@@ -172,8 +176,9 @@ public final class InteractiveProcess: Sendable {
     private let stderrReader: FileHandle
     private let stderrPump: PipePump
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
+    /// type's own `NSLock`: one lock, one justification,
     private let tornDownBox = LockedState(false)
-    /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
+    /// Set once `run` succeeded. `waitUntilExit` on a Process that never
     /// launched blocks forever — the first version of this type hung the
     /// whole test bundle from `deinit` after a failed spawn.
     private let launchedBox = LockedState(false)
@@ -370,7 +375,7 @@ public final class InteractiveProcess: Sendable {
     /// if still alive, and reap. Idempotent; safe on every exit path.
     /// - Returns: what actually happened to the child — `.alreadyExited`,
     ///   `.graceful` or `.hardTerminated`. Discardable, so existing callers keep
-    ///   compiling .
+    ///   compiling.
     @discardableResult
     public func terminate() -> ProcessStopOutcome {
         guard tornDownBox.claimOnce({}) else { return .alreadyExited }
@@ -394,10 +399,12 @@ public final class InteractiveProcess: Sendable {
 
 /// Thread-safe, bounded byte accumulator for a child's stderr.
 ///
-/// Fed from `PipePump`'s synchronous `onChunk` on the pump's reader thread, so it cannot be
-/// an actor without a `Task { }` per chunk — and tasks enqueued from one thread have no
-/// ordering guarantee, which would interleave the stderr bytes this type exists to collect
-/// in order.
+/// Fed from `PipePump`'s synchronous `onChunk` on the pump's reader thread, so
+/// it cannot be an actor without a `Task { }` per chunk — and tasks enqueued
+/// from one thread have no ordering guarantee, which would interleave the
+/// stderr bytes this type exists to collect in order. That is the exception the
+/// means this type needs no `@unchecked Sendable` of its own: every stored
+/// property is now a `let`.
 private final class BoundedSink: Sendable {
     private let state = LockedState(Data())
     private let capacity: Int

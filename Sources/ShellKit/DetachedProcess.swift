@@ -18,11 +18,16 @@ public enum DetachedOutput: Sendable, Equatable {
 ///
 /// ## applied to the file the threads did not name)
 ///
+/// and `PipeReading`. This type is the FOURTH copy of the same pattern in the
+/// that finds the next one — so it is swept here rather than left for a fifth
+/// thread.
+///
 /// The verdict matches ``InteractiveProcess`` for the same reason: this owns a
 /// live `Process` and a synchronous teardown — SIGTERM, a 2 s grace, SIGKILL —
 /// that must complete on every path. An actor would put a suspension point in
 /// front of it, and a task cancelled mid-grace leaves the child alive. So the
 /// handle and the teardown stay synchronous, and the only mutable state (the
+///
 public final class DetachedProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL. Same contract as ``InteractiveProcess``.
     public static let terminationGrace: TimeInterval = 2.0
@@ -131,11 +136,12 @@ public final class DetachedProcess: Sendable {
     /// The child's exit code, awaited without blocking a cooperative thread.
     /// Returns immediately once the child has already exited.
     ///
-    /// not `@concurrent`, and that is a measurement of this body rather than an omission:
-    /// the unbounded `waitForExit()` is ALREADY off any cooperative or actor executor, on a
-    /// global dispatch queue, and what remains on the caller's frame is one
-    /// `exitStatusIfExited` check before a continuation suspends. A `@MainActor` caller
-    /// awaiting this is suspended, never blocked, so an added hop would buy nothing.
+    /// not `@concurrent`, and that is a measurement of
+    /// this body rather than an omission: the unbounded `waitForExit` is
+    /// ALREADY off any cooperative or actor executor, on a global dispatch
+    /// queue, and what remains on the caller's frame is one `exitStatusIfExited`
+    /// check before a continuation suspends. A `@MainActor` caller awaiting this
+    /// is suspended, never blocked, so an added hop would buy nothing.
     public func exitCode() async -> Int32 {
         if let status = process.exitStatusIfExited { return status }
         return await withCheckedContinuation { continuation in
@@ -145,13 +151,13 @@ public final class DetachedProcess: Sendable {
         }
     }
 
-    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill()`` names
+    /// SIGTERM, a grace period, then SIGKILL — ``Process/forceKill`` names
     /// what each platform spells differently. Idempotent: a second call on an
     /// exited child does nothing.
     /// - Returns: what actually happened — `.alreadyExited`, `.graceful`, or
     ///   `.hardTerminated`. Discardable, so every existing caller keeps
     ///   compiling, but a caller that cares whether the child ran its cleanup
-    ///   can now ask instead of assuming .
+    ///   can now ask instead of assuming.
     @discardableResult
     public func terminate(grace: TimeInterval = DetachedProcess.terminationGrace) -> ProcessStopOutcome {
         guard reapedBox.claimOnce({}), !process.hasExited else { return .alreadyExited }

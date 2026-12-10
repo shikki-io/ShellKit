@@ -24,7 +24,7 @@ import Testing
 /// SIGWINCH cannot overlap each other.
 ///
 /// SIGWINCH is also the only signal whose round trip is safe to assert at all:
-/// its default disposition is *ignore*, so `kill(getpid(), …)` cannot kill the
+/// its default disposition is *ignore*, so `kill(getpid, …)` cannot kill the
 /// test runner even if the implementation is broken. With a lethal signal a
 /// broken implementation would take the whole suite down instead of failing one
 /// test.
@@ -33,10 +33,11 @@ struct TerminalProcessTests {
 
     // MARK: - Scratch space
 
-    private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
-
+    /// A fresh directory under the system temp dir, so run files never land in the repo.
     private func scratch(_ name: String) throws -> URL {
-        let dir = try scratchSpace.makeScratchDir(scope: "TerminalProcessTests")
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "ShellKit-TerminalProcessTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appending(path: name)
     }
 

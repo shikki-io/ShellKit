@@ -40,6 +40,7 @@ final class TimedShellExecutorTests: XCTestCase {
 
     // MARK: - 1. Large stdout does not deadlock
 
+    ///
     /// Pipe buffer on macOS is 64KB. Writing more without a concurrent reader
     /// causes child to block, parent to block on waitUntilExit → deadlock.
     /// TimedShellExecutor drains in parallel Tasks, so this should complete.
@@ -58,6 +59,7 @@ final class TimedShellExecutorTests: XCTestCase {
 
     // MARK: - 2. Timeout fires and throws
 
+    ///
     /// A 5s sleep with a 2s timeout should throw ShellError.timeout in ≤3s.
     /// (+1s SIGTERM grace period)
     func testTimeoutThrows() async throws {
@@ -82,6 +84,7 @@ final class TimedShellExecutorTests: XCTestCase {
 
     // MARK: - 3. Bounded concurrency
 
+    ///
     /// Firing 134 concurrent calls into a maxConcurrent:4 executor should
     /// saturate at 4 concurrent while the rest queue. We verify by measuring
     /// that all 134 complete (none hang) and the wall time is consistent with
@@ -114,6 +117,7 @@ final class TimedShellExecutorTests: XCTestCase {
 
     // MARK: - 4. SIGKILL actually terminates the process
 
+    ///
     /// After a timeout, the child process must be gone (not a zombie).
     /// We verify by calling `kill(pid, 0)` after the timeout fires — it should
     /// return ESRCH (no such process), confirming the process was reaped.
@@ -212,6 +216,7 @@ final class TimedShellExecutorTests: XCTestCase {
 
     // MARK: - 6. Unknown command returns non-zero exit (not a hang)
 
+    ///
     /// Note: `env` on macOS resolves unknown commands by returning exit 1 or
     /// 127 without blocking — so the executor returns a result, not a thrown error.
     /// We verify it returns quickly (no hang) with a non-zero exit code.
@@ -270,13 +275,14 @@ final class TimedShellExecutorTests: XCTestCase {
         XCTAssertEqual(code, 7)
     }
 
-    // MARK: - 9. NSTask kqueue EVFILT_PROC race — terminationHandler wired before run
+    // MARK: - 9. NSTask kqueue EVFILT_PROC race — terminationHandler wired before run()
 
+    ///
     /// Fast children (e.g. /usr/bin/true) can exit between posix_spawn returning
-    /// and the old `Task.detached { waitUntilExit() }` subscribing to kqueue.
+    /// and the old `Task.detached { waitUntilExit }` subscribing to kqueue.
     /// With the code: ~1/50 iterations would hang indefinitely.
     /// With the all 50 return cleanly — terminationHandler is set
-    ///                     on the Process object before proc.run() so exit cannot
+    ///                     on the Process object before proc.run so exit cannot
     ///                     be missed regardless of timing.
     func testNSTaskKqueueRaceFastChild() async throws {
         let executor = TimedShellExecutor(maxConcurrent: 1)
@@ -289,12 +295,13 @@ final class TimedShellExecutorTests: XCTestCase {
                           "50 /usr/bin/true took \(elapsed)s — NSTask kqueue race regression (W1.3 fix missing?)")
     }
 
-    // MARK: - 10. Semaphore signal under actor-mailbox load
+    // MARK: - 10. Semaphore signal under actor-mailbox load (regression test)
 
+    ///
     /// Reproduces the actor-mailbox starvation pattern that snuck past the original 8/8
-    /// test suite. The bug: `defer { Task { await self.semaphore.signal() } }` queues on
+    /// test suite. The bug: `defer { Task { await self.semaphore.signal } }` queues on
     /// the actor mailbox. Under load (many concurrent callers, semaphore limit 4) those
-    /// signal Tasks pile up behind the pending wait() callers and may never execute.
+    /// signal Tasks pile up behind the pending wait callers and may never execute.
     ///
     /// With the bug:  hangs permanently (deadlock in actor mailbox queue)
     /// With the fix:  completes in <10s (20 echo calls at 4-concurrency → ~5 batches)
