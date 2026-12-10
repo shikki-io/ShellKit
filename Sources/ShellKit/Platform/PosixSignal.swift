@@ -71,3 +71,25 @@ func posixKill(_ pid: pid_t, _ signal: Int32) -> Int32 {
 func hardKill(_ pid: pid_t) -> Int32 {
     posixKill(pid, SIGKILL)
 }
+
+/// Runs `launch` on the calling thread with an empty signal mask, then puts the
+/// thread's mask back.
+///
+/// A child inherits the signal mask of the thread that spawns it. libdispatch
+/// worker threads, which is where async code runs on Linux, block nearly every
+/// signal, so a child spawned from one starts with SIGTERM and SIGWINCH blocked
+/// and can neither be asked to stop nor be sent a terminal resize. Measured on
+/// swift:6.3-jammy: `SigBlk: fffffffe3bfbea27` on a freshly spawned `sh`.
+/// `Process` offers no hook for the spawn attributes, so the mask is cleared
+/// around the synchronous `run()` instead. A no-op where the mask is not
+/// inherited this way.
+func withEmptySignalMask<T>(_ launch: () throws -> T) rethrows -> T {
+    #if canImport(Glibc) || canImport(Musl)
+    var empty = sigset_t()
+    var previous = sigset_t()
+    sigemptyset(&empty)
+    pthread_sigmask(SIG_SETMASK, &empty, &previous)
+    defer { pthread_sigmask(SIG_SETMASK, &previous, nil) }
+    #endif
+    return try launch()
+}

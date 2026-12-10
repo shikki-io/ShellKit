@@ -80,6 +80,7 @@ final class SignalForwarder: Sendable {
         var dispositions: [SignalDisposition] = []
         /// The live sources. `DispatchSourceSignal` is `Sendable`.
         var sources: [any DispatchSourceSignal] = []
+        var cancelled: [DispatchSemaphore] = []
         var installed = false
         var removed = false
     }
@@ -125,10 +126,13 @@ final class SignalForwarder: Sendable {
                 guard let target = pid.withLock({ $0 }) else { return }
                 posixKill(target, number)
             }
+            let cancelled = DispatchSemaphore(value: 0)
+            source.setCancelHandler { cancelled.signal() }
             source.resume()
             state.withLock { state in
                 state.dispositions.append(disposition)
                 state.sources.append(source)
+                state.cancelled.append(cancelled)
             }
         }
     }
@@ -139,17 +143,22 @@ final class SignalForwarder: Sendable {
     /// leaves `SIG_IGN` behind has silently made its host deaf to Ctrl-C for the
     /// rest of the process's life. `TerminalProcess` calls it from a `defer`.
     func remove() {
-        let (sources, dispositions) = state.withLock { state -> ([any DispatchSourceSignal], [SignalDisposition]) in
-            guard !state.removed else { return ([], []) }
+        let (sources, cancelled, dispositions) = state.withLock {
+            state -> ([any DispatchSourceSignal], [DispatchSemaphore], [SignalDisposition]) in
+            guard !state.removed else { return ([], [], []) }
             state.removed = true
-            let taken = (state.sources, state.dispositions)
+            let taken = (state.sources, state.cancelled, state.dispositions)
             state.sources = []
+            state.cancelled = []
             state.dispositions = []
             return taken
         }
         // Cancel before restoring, so no handler can fire against a disposition
         // that is already back in the host's hands.
         for source in sources { source.cancel() }
+        // Cancellation is asynchronous and libdispatch resets the signal's action
+        // when it completes, so restoring first would be overwritten on Linux.
+        for done in cancelled { _ = done.wait(timeout: .now() + 2) }
         for disposition in dispositions { disposition.restore() }
     }
 }

@@ -35,10 +35,10 @@ struct RunCancellationTests {
     static func awaitDisappearance(of pid: Int32) async -> Bool {
         let deadline = Date().addingTimeInterval(disappearanceWindow)
         while Date() < deadline {
-            if kill(pid, 0) != 0 { return true }
+            if processIsGone(pid) { return true }
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
-        return kill(pid, 0) != 0
+        return processIsGone(pid)
     }
 
     @Test("cancelling the task kills the child instead of leaving it to the deadline")
