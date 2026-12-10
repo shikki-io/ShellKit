@@ -45,12 +45,9 @@ public enum PlatformPaths {
     /// (`\\host\share\x.exe`). A bare `\x.exe` is drive-relative, not absolute.
     public static func isAbsolute(_ path: String) -> Bool {
         #if os(Windows)
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
         if path.hasPrefix("\\\\") || path.hasPrefix("//") { return true }  // UNC
         let chars = Array(path)
         guard chars.count >= 3, chars[0].isLetter, chars[1] == ":" else { return false }
-        // Windows accepts both separators after a drive letter; this names the
-        // alternate one, so it cannot be `pathSeparator`.
         return chars[2] == "\\" || chars[2] == "/" // swiftlint:disable:this hardcoded_path_construction
         #else
         return path.hasPrefix(String(pathSeparator))
@@ -67,7 +64,6 @@ public enum PlatformPaths {
         let environment = ProcessInfo.processInfo.environment
         if let path = environment["PATH"] { return path }
         #if os(Windows)
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
         return environment.first { $0.key.caseInsensitiveCompare("PATH") == .orderedSame }?.value
         #else
         return nil
@@ -82,7 +78,6 @@ public enum PlatformPaths {
     /// a name given with its extension is still tried as written.
     public static func executableSuffixes() -> [String] {
         #if os(Windows)
-        // STATUS: compiles by inspection, unproven on Windows (backlog afb8cd83)
         let environment = ProcessInfo.processInfo.environment
         let pathext = environment.first { $0.key.caseInsensitiveCompare("PATHEXT") == .orderedSame }?.value
             ?? ".COM;.EXE;.BAT;.CMD"
@@ -152,9 +147,8 @@ public enum ExecutableResolver {
 ///   `waitUntilExit` so no zombie is left behind, on every path. On Windows
 ///   there are no signals, so both steps are `TerminateProcess` — see
 ///   ``Process/forceKill()``.
-/// ## (review thread r4738026059)
+/// ##
 ///
-/// The operator asked the same question here as on `PipeDrain`, and the answer
 /// is deliberately different: **this type is not converted to an actor.**
 ///
 /// It owns a live `Process` and one precise teardown — close stdin, SIGTERM,
@@ -182,7 +176,7 @@ public final class InteractiveProcess: Sendable {
     private let stderrReader: FileHandle
     private let stderrPump: PipePump
     private let stderrSink = BoundedSink(capacity: InteractiveProcess.stderrCapacity)
-    /// type's own `NSLock` (review r4738026059): one lock, one justification,
+    /// type's own `NSLock`: one lock, one justification,
     private let tornDownBox = LockedState(false)
     /// Set once `run()` succeeded. `waitUntilExit()` on a Process that never
     /// launched blocks forever — the first version of this type hung the
@@ -235,12 +229,6 @@ public final class InteractiveProcess: Sendable {
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        // Same rule as TimedShellExecutor (W1.2): no pipe end leaks into the
-        // next child we spawn, or a reader can wait on a stranger's copy.
-        //
-        // Windows needs no equivalent: handles are not inherited unless a
-        // spawn asks for them, and Foundation's `Process` passes the three it
-        // wires explicitly rather than handing over everything open.
         let pipeEnds = [
             stdinPipe.fileHandleForWriting, stdinPipe.fileHandleForReading,
             stdoutPipe.fileHandleForWriting, stdoutPipe.fileHandleForReading,
@@ -251,7 +239,7 @@ public final class InteractiveProcess: Sendable {
         }
         #endif
 
-        let proc = Process()  // shi-doctor: process-bypass exempt — ShellKit is the subprocess primitive TimedShellExecutor is built on
+        let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executablePath)
         proc.arguments = arguments
         proc.standardInput = stdinPipe
@@ -274,7 +262,6 @@ public final class InteractiveProcess: Sendable {
         stdoutWindowsReader = WindowsPipeReader(stdoutPipe.fileHandleForReading)
         #endif
 
-        // Drain stderr from the start: a child may complain before we read.
         let sink = stderrSink
         stderrPump = PipePump(handle: stderrReader, onChunk: { sink.append($0) }, onEnd: {})
         stderrPump.start()
@@ -284,8 +271,6 @@ public final class InteractiveProcess: Sendable {
             launchedBox.withLock { $0 = true }
         } catch {
             stderrPump.stop(waiting: true)
-            // Nothing to reap, and `deinit` must not wait on a child that
-            // never launched: claim the latch so `terminate()` is a no-op.
             tornDownBox.withLock { $0 = true }
             throw ShellError.launchFailed(args: [executablePath] + arguments, underlying: error.localizedDescription)
         }
@@ -337,15 +322,15 @@ public final class InteractiveProcess: Sendable {
             if remaining <= 0 { return nil }
 
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let ms = Int32(min(remaining * 1000, 1000))   // re-test the deadline at least every second
+            let ms = Int32(min(remaining * 1000, 1000))
             let ready = withUnsafeMutablePointer(to: &pfd) { poll($0, 1, ms) }
             if ready < 0 { return nil }
             if ready == 0 { continue }
 
             var byte: UInt8 = 0
             let n = withUnsafeMutableBytes(of: &byte) { Foundation.read(fd, $0.baseAddress, 1) }
-            if n <= 0 { break }        // EOF or error
-            if byte == 0x0A { break }  // newline
+            if n <= 0 { break }
+            if byte == 0x0A { break }
             line.append(byte)
         }
         return line.isEmpty ? nil : line
@@ -368,11 +353,11 @@ public final class InteractiveProcess: Sendable {
 
             let (byte, endOfFile) = reader.readByte()
             guard let byte else {
-                if endOfFile { break }                                  // EOF
+                if endOfFile { break }
                 Thread.sleep(forTimeInterval: min(remaining, 0.005))
                 continue
             }
-            if byte == 0x0A { break }  // newline
+            if byte == 0x0A { break }
             line.append(byte)
         }
         return line.isEmpty ? nil : line
@@ -390,31 +375,17 @@ public final class InteractiveProcess: Sendable {
     /// if still alive, and reap. Idempotent; safe on every exit path.
     /// - Returns: what actually happened to the child — `.alreadyExited`,
     ///   `.graceful` or `.hardTerminated`. Discardable, so existing callers keep
-    ///   compiling (operator decision D4, 2026-11-15).
+    ///   compiling.
     @discardableResult
     public func terminate() -> ProcessStopOutcome {
-        // The latch is taken under the box's lock and the teardown runs OUTSIDE
-        // it: holding a lock across SIGTERM + a 2 s grace + waitpid would
-        // serialise every caller behind the slowest kill.
-        //
-        // RESOLUTION, #21 x #25 (2026-11-30): both sides rewrote this method.
-        // #21 gave it a RETURN VALUE and delegated the kill ladder to the one
-        // are kept: the latch and the launched read come from #25, the public
-        // contract and the shared ladder from #21. Taking #25's inline ladder
-        // instead would have re-created exactly what D4 deleted.
         guard tornDownBox.claimOnce({}) else { return .alreadyExited }
 
-        stderrPump.stop(waiting: true)  // no read can race the close() below
+        stderrPump.stop(waiting: true)
         try? stdinWriter.close()
         var outcome = ProcessStopOutcome.alreadyExited
         if launchedBox.withLock({ $0 }) {
-            // One shared implementation for all three subprocess shapes
-            // (operator decision D4): graceful request, grace period, escalate,
-            // and report which of those actually happened. Hand-rolling the
-            // ladder here is how this very method came to wrap its escalation in
-            // `#if canImport(Darwin)` while TimedShellExecutor's did not.
             outcome = stopProcess(process, grace: Self.terminationGrace, poll: 0.02)
-            _ = process.waitForExit()                                 // reap, always
+            _ = process.waitForExit()
         }
         try? stdoutReader.close()
         try? stderrReader.close()
@@ -433,7 +404,7 @@ public final class InteractiveProcess: Sendable {
 /// from one thread have no ordering guarantee, which would interleave the
 /// stderr bytes this type exists to collect in order. That is the exception the
 /// means this type needs no `@unchecked Sendable` of its own: every stored
-/// property is now a `let` (review r4738026059).
+/// property is now a `let`.
 private final class BoundedSink: Sendable {
     private let state = LockedState(Data())
     private let capacity: Int

@@ -3,12 +3,11 @@ import Foundation
 import Testing
 @testable import ShellKit
 
-/// Spec c8fa126c W5 — the ratchet that keeps ShellKit honest off Apple.
+/// the ratchet that keeps ShellKit honest off Apple.
 ///
 /// ## Why this file was rewritten on 2026-11-15
 ///
 /// Its first shape scanned for libc QUALIFIERS (`Darwin.kill`), because that was
-/// the shape of the compile error that started the wave. Then the @t panel (run
 /// 308f3d72) found two sites where a *portable* call had been re-guarded behind
 /// `#if canImport(Darwin)` — no qualifier anywhere, so the scan was green on
 /// exactly the defect it existed for. Both arms were empty on Linux: one turned
@@ -24,11 +23,11 @@ import Testing
 ///
 /// ## What it bans now, and why exactly this
 ///
-/// BR-L-04 bans **Apple-capability** conditions outside `Platform/`: the ones
+/// bans **Apple-capability** conditions outside `Platform/`: the ones
 /// whose other arm is empty on every non-Apple target, which is what makes a
 /// cross build unable to see them. It does NOT ban a POSIX gate naming all its
 /// libcs, and it does not ban `os(Windows)`, which is a real second
-/// implementation rather than an absent one — operator decision D4 (2026-11-15)
+/// implementation rather than an absent one
 /// says to extend those branches, not replace them. They are tracked in spec
 /// c8fa126c as debt to move into `Platform/` when the Windows target is built,
 /// one row per file.
@@ -80,9 +79,6 @@ struct ShellKitPortabilityRatchetTests {
                     let arms = block.arms.joined(separator: " || ")
                     let mentionsApple = Self.appleOnlyTokens.contains { arms.contains($0) }
                     let mentionsOther = Self.nonAppleTokens.contains { arms.contains($0) }
-                    // Apple tokens WITH a non-Apple arm is a real two-implementation
-                    // gate (`#if canImport(Darwin) ... #elseif canImport(Glibc)`),
-                    // which is allowed. Apple tokens ALONE are the defect.
                     if mentionsApple, !mentionsOther {
                         offenders.append("\(label)/\(Self.relative(file, root: root)):\(block.line) \(block.arms[0])")
                     }
@@ -146,10 +142,6 @@ struct ShellKitPortabilityRatchetTests {
                 }
             }
         }
-        // `Tests/` is in scope because the musl cross gate builds the LIBRARY
-        // only: `Darwin.kill` sat in TimedShellExecutorTests for months and
-        // meant the suite could not compile for Linux at all, which no gate
-        // could report. Measured in the L7c container, 2026-11-15.
         #expect(offenders.isEmpty, "libc-qualified calls: \(offenders). Use the Platform/ shim.")
     }
 

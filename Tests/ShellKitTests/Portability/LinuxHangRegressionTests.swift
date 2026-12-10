@@ -10,8 +10,7 @@ import Testing
     import Musl
 #endif
 
-/// Spec c8fa126c W5, second pass — the two Linux hangs the @t panel found
-/// (run 308f3d72) in the code W5's first pass had already "fixed".
+/// in the code 's first pass had already "fixed".
 ///
 /// Both were `#if canImport(Darwin)` wrapped around a *portable* call, so on
 /// Linux the arm was empty. Neither a macOS test run nor a musl cross build can
@@ -48,17 +47,9 @@ struct LinuxHangRegressionTests {
             executablePath: HostPath.sh,
             arguments: ["-c", #"trap "" TERM; while :; do sleep 0.2; done"#]
         )
-        // The initialiser spawns; there is no separate launch step.
-        // Let the trap install before signalling, or we race the shell's startup
-        // and may SIGTERM a process that has not yet ignored it — which would
-        // pass for the wrong reason.
         try await Task.sleep(for: .milliseconds(300))
         #expect(proc.isRunning, "child exited before the test could signal it")
 
-        // terminate() is synchronous and, before the fix, unbounded. Run it off
-        // the test task and race a deadline so a regression is a FAILURE with a
-        // message, never a suite that stops reporting. That distinction is the
-        // whole lesson of backlog 55a120b1.
         let returned = await withTaskGroup(of: Bool.self) { group in
             group.addTask {
                 await Task.detached { proc.terminate() }.value

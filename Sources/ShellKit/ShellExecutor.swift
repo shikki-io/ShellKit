@@ -36,14 +36,37 @@ public enum ShellError: Error, Sendable {
     case launchFailed(args: [String], underlying: String)
 }
 
+// MARK: - ShellStreamOptions
+
+/// The settings of a streaming run. The defaults match ``ShellExecutorProtocol/run(_:cwd:env:timeout:stdin:)``.
+public struct ShellStreamOptions: Sendable {
+    public var cwd: String?
+    public var env: [String: String]?
+    public var timeout: TimeInterval
+    public var stdin: Data?
+    /// Called on a dispatch source thread per chunk. Keep it cheap: a slow sink stalls the drain.
+    public var onStdout: (@Sendable (Data) -> Void)?
+    /// Same contract as ``onStdout``.
+    public var onStderr: (@Sendable (Data) -> Void)?
+
+    public init(
+        cwd: String? = nil,
+        env: [String: String]? = nil,
+        timeout: TimeInterval = 10,
+        stdin: Data? = nil,
+        onStdout: (@Sendable (Data) -> Void)? = nil,
+        onStderr: (@Sendable (Data) -> Void)? = nil
+    ) {
+        self.cwd = cwd
+        self.env = env
+        self.timeout = timeout
+        self.stdin = stdin
+        self.onStdout = onStdout
+        self.onStderr = onStderr
+    }
+}
+
 // MARK: - ShellExecutorProtocol
-//
-// NOTE: This is the NEW canonical protocol introduced by the TimedShellExecutor
-// architectural fix (W1). It is intentionally named `ShellExecutorProtocol` to
-// avoid collision with the existing `ShellExecutor` protocol in
-// Sources/ShiKit/Ingest/VideoMetadataExtractor.swift which has a different
-// signature and is Ingest-scoped. Both protocols coexist; the Ingest-scoped
-// one will be migrated in W2/W3.
 
 public protocol ShellExecutorProtocol: Sendable {
     /// Execute a command.
@@ -76,15 +99,7 @@ public protocol ShellExecutorProtocol: Sendable {
     ///
     /// Sinks are called on a dispatch source thread and MUST be cheap: a slow
     /// sink stalls the drain and re-introduces the pipe-deadlock class.
-    func runStreaming(
-        _ args: [String],
-        cwd: String?,
-        env: [String: String]?,
-        timeout: TimeInterval,
-        stdin: Data?,
-        onStdout: (@Sendable (Data) -> Void)?,
-        onStderr: (@Sendable (Data) -> Void)?
-    ) async throws -> ShellCommandResult
+    func runStreaming(_ args: [String], options: ShellStreamOptions) async throws -> ShellCommandResult
 }
 
 // MARK: - Default conformance
@@ -94,7 +109,6 @@ extension ShellExecutorProtocol {
     /// Default: ignore the sinks and delegate to ``run(_:cwd:env:timeout:stdin:)``.
     ///
     /// **This delegates the OPPOSITE way to `TimedShellExecutor`, on purpose.**
-    /// Review on PR #5: *"it's not supposed to be the run who call the stream
     /// one?"* — in the real executor, yes:
     ///
     ///     TimedShellExecutor.run  ->  runStreaming(… sinks: nil)
@@ -126,15 +140,7 @@ extension ShellExecutorProtocol {
     /// With this default a conformer keeps compiling and simply does not
     /// stream — correct for a test double, which has no live output to emit.
     /// `TimedShellExecutor` overrides it with the real implementation.
-    public func runStreaming(
-        _ args: [String],
-        cwd: String? = nil,
-        env: [String: String]? = nil,
-        timeout: TimeInterval = 10,
-        stdin: Data? = nil,
-        onStdout: (@Sendable (Data) -> Void)? = nil,
-        onStderr: (@Sendable (Data) -> Void)? = nil
-    ) async throws -> ShellCommandResult {
-        try await run(args, cwd: cwd, env: env, timeout: timeout, stdin: stdin)
+    public func runStreaming(_ args: [String], options: ShellStreamOptions) async throws -> ShellCommandResult {
+        try await run(args, cwd: options.cwd, env: options.env, timeout: options.timeout, stdin: options.stdin)
     }
 }

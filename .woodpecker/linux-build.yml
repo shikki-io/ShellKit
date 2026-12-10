@@ -15,7 +15,12 @@ labels:
   platform: linux/amd64
 
 variables:
-  - &swift_image "swift:6.3-jammy"  # Docker Hub official Linux stable; ShellKit is swift-tools 6.0, within range
+  # Docker Hub official Linux stable. ShellKit is swift-tools 6.2 as of 0.13.0
+  # (spec 4179a346 W2), so this image is now a FLOOR and not just a choice:
+  # 6.3 >= 6.2, within range. Measured 2026-12-09 alongside the musl gate,
+  # whose discovered swift.org toolchain and Static Linux SDK are both 6.4.2.
+  # Moving this tag BELOW 6.2 would make the manifest unreadable here.
+  - &swift_image "swift:6.3-jammy"
 
 steps:
   linux-build:

@@ -2,28 +2,28 @@
 //  ProcessStopRequest.swift
 //  ShellKit
 //
-//  Addition 3 of 0.11.0 — early stop: the caller ends the child mid-stream.
-//
-//  shikki#2027's third group is three sites that read a stream until THEY have
-//  enough and then want the child gone:
-//
-//    * `MCPProbeRunner` speaks raw JSON-RPC framing over stdout. The probe is
-//      finished when the response frame is complete; the server would otherwise
-//      sit there forever.
-//    * `LSPClient` starts a language server as a daemon. It exits when the
-//      client says so, not on EOF.
-//    * `ReviewDiffSource` caps a diff at N bytes. Past the cap the remaining
-//      output is not wanted and reading it is pure cost.
-//
-//  None of the three can express that through `runStreaming`: the sinks return
-//  `Void`, so a sink that has seen enough has no way to say so, and the only
-//  exit was the deadline — which is exactly the invented number ShellDeadline
-//  exists to remove.
-//
 
 import CoreKit
 import Foundation
 
+///  early stop: the caller ends the child mid-stream.
+///
+///  The third group is three sites that read a stream until THEY have
+///  enough and then want the child gone:
+///
+///    * `MCPProbeRunner` speaks raw JSON-RPC framing over stdout. The probe is
+///      finished when the response frame is complete; the server would otherwise
+///      sit there forever.
+///    * `LSPClient` starts a language server as a daemon. It exits when the
+///      client says so, not on EOF.
+///    * `ReviewDiffSource` caps a diff at N bytes. Past the cap the remaining
+///      output is not wanted and reading it is pure cost.
+///
+///  None of the three can express that through `runStreaming`: the sinks return
+///  `Void`, so a sink that has seen enough has no way to say so, and the only
+///  exit was the deadline — which is exactly the invented number ShellDeadline
+///  exists to remove.
+///
 /// A stop button for a running child, held by the caller.
 ///
 /// ## Why a handle and not a decision returned from the sink
@@ -53,7 +53,7 @@ import Foundation
 ///
 /// - ``stop()`` is **non-blocking** and **idempotent**. It must be, because it
 ///   is called from a pipe-drain thread (a slow sink stalls the drain, which is
-///   the H6 pipe-deadlock class) and from `onCancel` (a synchronous handler on
+///   the pipe-deadlock class) and from `onCancel` (a synchronous handler on
 ///   whichever thread cancelled the task).
 /// - ``stop()`` may be called **before** the spawn. The request is remembered
 ///   and delivered the moment the child exists, so a stop that races the launch
@@ -192,7 +192,6 @@ public final class ProcessStopRequest: Sendable {
     private func deliver(to process: Process) {
         let grace = grace
         let state = state
-        // A thread of its own, not a task: the blocking path may hold every cooperative-pool thread.
         DispatchQueue.global().async {
             let outcome = stopProcess(process, grace: grace)
             state.withLock { $0.outcome = outcome }

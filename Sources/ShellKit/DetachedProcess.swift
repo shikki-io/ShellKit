@@ -2,31 +2,6 @@ import CoreKit
 import Foundation
 
 // MARK: - DetachedProcess
-//
-// The fire-and-forget half of the subprocess seam.
-//
-// `TimedShellExecutor.run` waits for the child and collects its output;
-// `InteractiveProcess` speaks to it line by line over pipes. Neither fits the
-// third shape every dispatcher needs: start a long-running command, do NOT
-// wait for it, and keep a handle so it can be reaped later.
-//
-// Why it could not be built on the other two (shikki#1789, operator review
-// 2026-10-12 "is it normal to not use ShellKit here?"): a dispatched agent
-// prints megabytes. Any primitive that pipes stdout and does not drain it
-// blocks the child once the 64 KiB pipe buffer fills, so the agent wedges
-// mid-run. A detached child's output must go to a file or to /dev/null,
-// never to a pipe nobody reads. Lacking that, three shikki dispatchers each
-// hand-rolled `Process()` behind a bypass exemption and lost the timeout, the
-// stderr and — in two of them — the exit code.
-//
-// What this type guarantees:
-//   * the child's pid is available, so a tracker can SIGTERM it on session
-//     exit (shikki's `KernelSubprocessTracker` had to read it off a raw
-//     `Process` for exactly this reason);
-//   * output lands where the caller said: discarded, or appended to a file;
-//   * `terminate()` is SIGTERM → grace → SIGKILL, like `InteractiveProcess`;
-//   * `exitCode()` awaits the child without blocking a thread, so a caller
-//     that DOES want the result can have it without a second primitive.
 
 /// Where a detached child's stdout and stderr go. Never a pipe: nobody is
 /// reading one, and a full pipe stops the child.
@@ -43,9 +18,7 @@ public enum DetachedOutput: Sendable, Equatable {
 ///
 /// ## applied to the file the threads did not name)
 ///
-/// The operator's three threads named `InteractiveProcess`, `TimedShellExecutor`
 /// and `PipeReading`. This type is the FOURTH copy of the same pattern in the
-/// same PR, and his standing instruction is that he should not be the mechanism
 /// that finds the next one — so it is swept here rather than left for a fifth
 /// thread.
 ///
@@ -91,7 +64,7 @@ public final class DetachedProcess: Sendable {
         let executable = try Self.resolveExecutable(args)
         let sink = try Self.openSink(output, args: args)
 
-        let proc = Process()  // shi-doctor: process-bypass exempt — ShellKit is the subprocess primitive TimedShellExecutor is built on
+        let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = Array(args.dropFirst())
         proc.standardInput = FileHandle.nullDevice
@@ -104,8 +77,6 @@ public final class DetachedProcess: Sendable {
         process = proc
 
         defer {
-            // Our copy of a file's write end is not the child's: close it so the
-            // handle is not held for the child's whole life. nullDevice is shared.
             if case .file = output { try? sink.close() }
         }
         do {
@@ -164,6 +135,13 @@ public final class DetachedProcess: Sendable {
 
     /// The child's exit code, awaited without blocking a cooperative thread.
     /// Returns immediately once the child has already exited.
+    ///
+    /// not `@concurrent`, and that is a measurement of
+    /// this body rather than an omission: the unbounded `waitForExit()` is
+    /// ALREADY off any cooperative or actor executor, on a global dispatch
+    /// queue, and what remains on the caller's frame is one `exitStatusIfExited`
+    /// check before a continuation suspends. A `@MainActor` caller awaiting this
+    /// is suspended, never blocked, so an added hop would buy nothing.
     public func exitCode() async -> Int32 {
         if let status = process.exitStatusIfExited { return status }
         return await withCheckedContinuation { continuation in
@@ -179,26 +157,9 @@ public final class DetachedProcess: Sendable {
     /// - Returns: what actually happened — `.alreadyExited`, `.graceful`, or
     ///   `.hardTerminated`. Discardable, so every existing caller keeps
     ///   compiling, but a caller that cares whether the child ran its cleanup
-    ///   can now ask instead of assuming (operator decision D4, 2026-11-15).
+    ///   can now ask instead of assuming.
     @discardableResult
     public func terminate(grace: TimeInterval = DetachedProcess.terminationGrace) -> ProcessStopOutcome {
-        // RESOLUTION, #21 x #25 (2026-11-30). Both sides rewrote this method and
-        // each fixed something the other did not:
-        //
-        //   · #21 gave it a RETURN VALUE and delegated the kill ladder to the one
-        //     shared `stopProcess` (D4), deleting a hand-rolled escalation.
-        //   · #25 replaced `lock`/`reaped` with `reapedBox` and moved the kill
-        //     OUTSIDE the lock — #21's side still held it across SIGTERM, the 2 s
-        //     grace AND SIGKILL, so a second caller blocked for the whole grace
-        //     period only to do nothing.
-        //
-        // Keeping #21's contract on top of #25's latch is the only combination
-        // that has both. It is also the only one that COMPILES: `lock` and
-        // `reaped` no longer exist on this type.
-        //
-        // A claim that succeeds on an already-exited child still reports
-        // `.alreadyExited`, which is the truth about the child rather than about
-        // this method.
         guard reapedBox.claimOnce({}), !process.hasExited else { return .alreadyExited }
         return stopProcess(process, grace: grace)
     }

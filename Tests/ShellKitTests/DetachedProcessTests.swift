@@ -3,29 +3,10 @@ import XCTest
 @testable import ShellKit
 
 // MARK: - DetachedProcessTests
-//
-// Scope: ShellKitTests
-// The fire-and-forget primitive. Each test is a failure mode of the raw
-// `Process()` dispatchers this type replaces (shikki#1789: three of them,
-// each behind a process-bypass exemption).
 
 final class DetachedProcessTests: XCTestCase {
 
     // MARK: - Scratch space
-    //
-    // WHY NOT `NSTemporaryDirectory()`, WHICH THIS USED TO DO.
-    //
-    // The old helper built `NSTemporaryDirectory()/ShellKit-DetachedProcessTests-<UUID>`,
-    // created it, and returned a path inside it. Two tests call it, and NOTHING
-    // in this file removed anything: no `tearDown`, no `defer`, no `removeItem`.
-    // So every run of this suite left two directories behind for good — the same
-    // shape as the orphaned fixture dirs shikki#2011 shipped a policy for.
-    //
-    // `TestScratch` is CoreKit's answer, and its doc comment says so outright
-    // ("Replaces NSTemporaryDirectory"). It gives a per-package, per-run sandbox
-    // plus `removeScratchDir`, `sweep` and `isInsideSandbox` — the last of which
-    // is what lets `testScratchDirectoriesAreRemovedWhenTheSuiteTearsDown` prove
-    // a directory is inside the managed sandbox rather than loose in /tmp.
     private let scratchSpace = TestScratch.forPackage(fromTestFile: #filePath)
 
     /// Every directory ``scratch(_:)`` has created, in creation order.
@@ -119,8 +100,6 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 2. A chatty child does not block: no pipe, no 64 KiB wall
 
     func testChattyChildCompletesWithDiscardedOutput() async throws {
-        // 400 KiB of stdout — six times the pipe buffer. A piped primitive
-        // that nobody drains deadlocks here; this one must exit cleanly.
         let child = try DetachedProcess([HostPath.sh, "-c", "yes shikki | head -50000"])
         let code = await child.exitCode()
         XCTAssertEqual(code, 0)
@@ -155,7 +134,6 @@ final class DetachedProcessTests: XCTestCase {
     // MARK: - 5. No shell: an argument is never re-parsed
 
     func testArgumentsAreNotReparsedByAShell() async throws {
-        // Through `sh -c` this would substitute a command. As argv it is text.
         let log = try scratch("argv.log")
         let marker = try scratch("should-not-exist").path
         let child = try DetachedProcess(
@@ -188,7 +166,7 @@ final class DetachedProcessTests: XCTestCase {
         let child = try DetachedProcess([HostPath.sh, "-c", "sleep 30"])
         child.terminate()
         XCTAssertFalse(child.isRunning, "SIGTERM then SIGKILL — no survivor")
-        child.terminate()  // must not trap, must not hang
+        child.terminate()
     }
 
     // MARK: - 8. An empty argv is refused, not spawned

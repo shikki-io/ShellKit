@@ -2,24 +2,24 @@
 //  ShellDeadline.swift
 //  ShellKit
 //
-//  Addition 1 of 0.11.0 — the bound a run is given, INCLUDING "none".
-//
-//  shikki#2027 lists 27 raw `Process()` sites as "no wrapper fits". Ten of them
-//  are the same shape: a captured run with NO honest deadline — MLX inference,
-//  `notarytool --wait`, `xcrun stapler`, the test and scope runners, `apt` /
-//  `brew`, `swift build`, a provider session. Every one of those is "however
-//  long it legitimately takes", and `TimedShellExecutor.run(timeout:)` demanded
-//  a `TimeInterval`, so each site invented a number.
-//
-//  An invented number is worse than no number. `timeout: 3600` is not a
-//  deadline, it is a guess that reads like a guarantee: too small and a cold
-//  `swift build` on a loaded machine is SIGKILLed halfway through, too large
-//  and the bound protects nothing while still claiming to. The honest options
-//  are a real limit or none, so this type is the two of them and nothing else.
-//
 
 import Foundation
 
+///  the bound a run is given, INCLUDING "none".
+///
+///   lists 27 raw `Process()` sites as "no wrapper fits". Ten of them
+///  are the same shape: a captured run with NO honest deadline — MLX inference,
+///  `notarytool --wait`, `xcrun stapler`, the test and scope runners, `apt` /
+///  `brew`, `swift build`, a provider session. Every one of those is "however
+///  long it legitimately takes", and `TimedShellExecutor.run(timeout:)` demanded
+///  a `TimeInterval`, so each site invented a number.
+///
+///  An invented number is worse than no number. `timeout: 3600` is not a
+///  deadline, it is a guess that reads like a guarantee: too small and a cold
+///  `swift build` on a loaded machine is SIGKILLed halfway through, too large
+///  and the bound protects nothing while still claiming to. The honest options
+///  are a real limit or none, so this type is the two of them and nothing else.
+///
 /// How long a child may run before ShellKit stops it.
 ///
 /// ## Why a type rather than `TimeInterval?`

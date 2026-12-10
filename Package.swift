@@ -1,12 +1,23 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
+
+// Upcoming features enabled explicitly, so the package keeps 6.2 semantics:
+// NonisolatedNonsendingByDefault and InferIsolatedConformances. No defaultIsolation: ShellKit is a library.
+let approachableConcurrency: [SwiftSetting] = [
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+]
 
 let package = Package(
     name: "ShellKit",
     // `platforms` constrains Apple platforms only — Linux and Windows take no
     // entry here and are gated by CI instead:
-    //   * macOS: the local gate, `kagami test --scope ShellKitTests --strict`.
+    //   * macOS: the local gate, `kagami test --scope ShellKit --strict`.
+    //     (NOT `--scope ShellKitTests`: that name appears only in the
+    //     auto-discover cache `.kagami/scopes.toml`, which
+    //     `.kagami/scopes.override.toml` supersedes, so it resolves to no
+    //     runnable scope — the same trap that file records against itself.)
     //   * Linux: `.woodpecker/linux-build.yml` builds AND runs the whole suite,
     //     because signals, pipes and exit detection are exactly where Darwin
     //     and Linux differ.
@@ -28,14 +39,16 @@ let package = Package(
     targets: [
         .target(
             name: "ShellKit",
-            dependencies: [.product(name: "CoreKit", package: "CoreKit")]
+            dependencies: [.product(name: "CoreKit", package: "CoreKit")],
+            swiftSettings: approachableConcurrency
         ),
         .testTarget(
             name: "ShellKitTests",
             dependencies: [
                 "ShellKit",
                 .product(name: "CoreKitTestSupport", package: "CoreKit"),
-            ]
+            ],
+            swiftSettings: approachableConcurrency
         ),
     ]
 )
