@@ -142,6 +142,10 @@ final class SignalForwarder: Sendable {
     /// Idempotent, and it MUST run on every path out of the run — a library that
     /// leaves `SIG_IGN` behind has silently made its host deaf to Ctrl-C for the
     /// rest of the process's life. `TerminalProcess` calls it from a `defer`.
+    ///
+    /// Cancelling a dispatch source is asynchronous, and on Linux libdispatch resets the
+    /// signal's action when the cancellation completes. So this waits (bounded) for each
+    /// source's cancel handler before restoring: restoring first would be overwritten.
     func remove() {
         let (sources, cancelled, dispositions) = state.withLock {
             state -> ([any DispatchSourceSignal], [DispatchSemaphore], [SignalDisposition]) in
@@ -156,8 +160,6 @@ final class SignalForwarder: Sendable {
         // Cancel before restoring, so no handler can fire against a disposition
         // that is already back in the host's hands.
         for source in sources { source.cancel() }
-        // Cancellation is asynchronous and libdispatch resets the signal's action
-        // when it completes, so restoring first would be overwritten on Linux.
         for done in cancelled { _ = done.wait(timeout: .now() + 2) }
         for disposition in dispositions { disposition.restore() }
     }
