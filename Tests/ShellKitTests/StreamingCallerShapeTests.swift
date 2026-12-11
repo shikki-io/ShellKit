@@ -55,8 +55,8 @@ struct StreamingCallerShapeTests {
             env: nil,
             timeout: 10,
             stdin: nil,
-            onStdout: { chunk in out.withLock { $0.append(String(decoding: chunk, as: UTF8.self)) } },
-            onStderr: { chunk in err.withLock { $0.append(String(decoding: chunk, as: UTF8.self)) } }
+            onStdout: { chunk in if let text = String(data: chunk, encoding: .utf8) { out.withLock { $0.append(text) } } },
+            onStderr: { chunk in if let text = String(data: chunk, encoding: .utf8) { err.withLock { $0.append(text) } } }
         )
         #expect(out.withLock { $0 } == ["out"])
         #expect(err.withLock { $0 } == ["err"])
@@ -81,7 +81,7 @@ struct StreamingCallerShapeTests {
             env: nil,
             timeout: 10,
             stdin: nil,
-            onStdout: { chunk in chunks.withLock { $0.append(String(decoding: chunk, as: UTF8.self)) } },
+            onStdout: { chunk in if let text = String(data: chunk, encoding: .utf8) { chunks.withLock { $0.append(text) } } },
             onStderr: nil
         )
         #expect(result.exitCode == 0)

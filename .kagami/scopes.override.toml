@@ -204,3 +204,25 @@ test_file_patterns = ["**/ShellKitTests/TrackedShellExecutorTests.swift"]
 expected_test_min = 5
 timeout_seconds = 300
 description = "ShellKitTracked: TrackedShellExecutor registers each child with a ProcessTracking and releases it on every exit; nil stdin is /dev/null. Run: kagami test --scope ShellKitTracked --strict"
+
+[[scopes]]
+name = "ShellKitProcessGroup"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["ProcessGroupStopTests"]
+test_file_patterns = ["**/ShellKitTests/ProcessGroupStopTests.swift"]
+expected_test_min = 6
+timeout_seconds = 300
+description = "ShellKit — a stop reaches the whole process group, grandchildren included. Run: kagami test --scope ShellKitProcessGroup --strict"
+
+[[scopes]]
+name = "ShellKitProcessLedger"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["ProcessLedgerTests", "ProcessGroupStopperTests"]
+test_file_patterns = ["**/ShellKitTests/ProcessLedgerTests.swift", "**/ShellKitTests/ProcessGroupStopperTests.swift"]
+expected_test_min = 10
+timeout_seconds = 300
+description = "ShellKit — the persistent process ledger: owner, group, deadline, closure on exit. Run: kagami test --scope ShellKitProcessLedger --strict"
