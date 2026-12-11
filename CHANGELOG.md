@@ -3,9 +3,15 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.13.1 — 2026-12-11
+
+PATCH: restores a call shape that 0.13.0 removed from the protocol.
+
+**Fix — `runStreaming` called through `any ShellExecutorProtocol` compiles again.** 0.13.0 replaced the protocol requirement `runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)` with `runStreaming(_:options:)` and said "no API change". A caller holding the existential and using the old shape (shi-qa's Go runner, `GoScopeRunner`) stopped compiling, and any package that resolves ShellKit without a committed lockfile picked it up the day 0.13.0 shipped. The old shape is back as a caller overload that forwards into `ShellStreamOptions`. It is not a requirement, so conformers implement nothing new, and `TimedShellExecutor`'s own overloads still win on the concrete type. 0.13.0's release notes carry the same correction.
+
 ## 0.13.0 — 2026-12-10
 
-MINOR: no API change. **Requires a Swift 6.2 or newer toolchain.**
+MINOR. **Requires a Swift 6.2 or newer toolchain.** **Correction (see 0.13.1): 0.13.0 is not "no API change".** It replaced the protocol requirement `ShellExecutorProtocol.runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)` with `runStreaming(_:options:)`, which broke every caller that used the old shape through an `any ShellExecutorProtocol`. 0.13.1 restores the old call shape.
 
 **Swift 6.2 language mode** (spec 4179a346 W2): `swift-tools-version: 6.2`, with
 `NonisolatedNonsendingByDefault` (SE-0461) and `InferIsolatedConformances`
