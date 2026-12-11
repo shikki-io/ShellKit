@@ -70,7 +70,7 @@ public enum ProcessStopOutcome: String, Sendable, Equatable, CustomStringConvert
 @discardableResult
 func requestGracefulStop(_ process: Process) -> Bool {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        process.terminate()
+        if !signalGroupIfLeader(process.processIdentifier, SIGTERM) { process.terminate() }
         return true
     #elseif os(Windows)
         guard childIsInItsOwnProcessGroup(process) else { return false }
@@ -111,6 +111,7 @@ func requestGracefulStop(_ process: Process) -> Bool {
 func stopProcess(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0.05) -> ProcessStopOutcome {
     guard !process.hasExited else { return .alreadyExited }
 
+    let group = process.processIdentifier
     let askedPolitely = requestGracefulStop(process)
 
     if askedPolitely {
@@ -118,11 +119,15 @@ func stopProcess(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0
         while !process.hasExited, Date() < deadline {
             Thread.sleep(forTimeInterval: poll)
         }
-        if process.hasExited { return .graceful }
+        if process.hasExited {
+            sweepProcessGroup(group)
+            return .graceful
+        }
     }
 
     process.forceKill()
     awaitExitObservable(process, poll: poll)
+    sweepProcessGroup(group)
     return .hardTerminated
 }
 
@@ -163,6 +168,7 @@ private func awaitExitObservableAsync(_ process: Process, poll: TimeInterval) as
 func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0.05) async -> ProcessStopOutcome {
     guard !process.hasExited else { return .alreadyExited }
 
+    let group = process.processIdentifier
     let askedPolitely = requestGracefulStop(process)
 
     if askedPolitely {
@@ -170,10 +176,14 @@ func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterva
         while !process.hasExited, Date() < deadline {
             try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
         }
-        if process.hasExited { return .graceful }
+        if process.hasExited {
+            sweepProcessGroup(group)
+            return .graceful
+        }
     }
 
     process.forceKill()
     await awaitExitObservableAsync(process, poll: poll)
+    sweepProcessGroup(group)
     return .hardTerminated
 }

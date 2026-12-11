@@ -93,3 +93,22 @@ func withEmptySignalMask<T>(_ launch: () throws -> T) rethrows -> T {
     #endif
     return try launch()
 }
+
+/// Whether `pid` leads its own process group, so a group signal cannot reach the caller.
+func leadsOwnProcessGroup(_ pid: pid_t) -> Bool {
+    pid > 1 && getpgid(pid) == pid && pid != getpgrp()
+}
+
+/// Signal the whole group `pid` leads. Refuses, returning `false`, when `pid` is not its own group leader.
+@discardableResult
+func signalGroupIfLeader(_ pid: pid_t, _ signal: Int32) -> Bool {
+    guard leadsOwnProcessGroup(pid) else { return false }
+    return kill(-pid, signal) == 0
+}
+
+/// SIGKILL every remaining member of the group `pgid`, including after its leader was reaped.
+/// Never touches the caller's own group.
+func sweepProcessGroup(_ pgid: pid_t) {
+    guard pgid > 1, pgid != getpgrp() else { return }
+    _ = kill(-pgid, SIGKILL)
+}
