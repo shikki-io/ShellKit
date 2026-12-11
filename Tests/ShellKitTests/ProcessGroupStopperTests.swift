@@ -15,6 +15,12 @@ struct ProcessGroupStopperTests {
         return (process, pipe)
     }
 
+    private func waitUntilGone(_ pid: Int32, within seconds: TimeInterval = 5) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while kill(pid, 0) == 0, Date() < deadline { try? await Task.sleep(nanoseconds: 50_000_000) }
+        return kill(pid, 0) != 0
+    }
+
     private func grandchildPid(_ pipe: Pipe) -> Int32? {
         let text = String(data: pipe.fileHandleForReading.availableData, encoding: .utf8) ?? ""
         return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -36,7 +42,7 @@ struct ProcessGroupStopperTests {
         let outcome = await ProcessGroupStopper.stop(entry(for: process), grace: 0.3)
         #expect(outcome == .hardTerminated)
         process.waitUntilExit()
-        #expect(kill(grandchild, 0) != 0)
+        #expect(await waitUntilGone(grandchild))
     }
 
     @Test("stopping the same entry again reports it already gone")
