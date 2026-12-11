@@ -90,9 +90,9 @@ name = "ShellKitStreaming"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
-type_patterns = ["RunStreamingTests", "LegacyConformerTests"]
-test_file_patterns = ["**/ShellKitTests/RunStreamingTests.swift"]
-expected_test_min = 8
+type_patterns = ["RunStreamingTests", "LegacyConformerTests", "StreamingCallerShapeTests"]
+test_file_patterns = ["**/ShellKitTests/RunStreamingTests.swift", "**/ShellKitTests/StreamingCallerShapeTests.swift"]
+expected_test_min = 12
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor.runStreaming: live chunks, independent stderr, timeout kill, protocol fallback. Run: kagami test --scope ShellKitStreaming --strict"
 

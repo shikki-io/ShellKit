@@ -144,3 +144,35 @@ extension ShellExecutorProtocol {
         try await run(args, cwd: options.cwd, env: options.env, timeout: options.timeout, stdin: options.stdin)
     }
 }
+
+// MARK: - Call shape before 0.13.0
+
+extension ShellExecutorProtocol {
+
+    /// The call shape `runStreaming` had on the protocol up to 0.12.1, kept so a caller holding an
+    /// `any ShellExecutorProtocol` keeps compiling. It forwards into ``runStreaming(_:options:)``.
+    ///
+    /// 0.13.0 replaced the protocol requirement with `runStreaming(_:options:)` and dropped this shape from the
+    /// protocol, which broke every call made through the existential (shi-qa's Go runner among them) while the
+    /// release notes said "no API change". This is a caller convenience and not a requirement, so a conformer
+    /// implements nothing new, and `TimedShellExecutor`'s own overloads still win on the concrete type.
+    ///
+    /// The sinks have no defaults on purpose: a call that names neither would otherwise be ambiguous with
+    /// ``run(_:cwd:env:timeout:stdin:)``.
+    ///
+    /// Seven parameters is the shape being kept source-compatible, not a design choice.
+    public func runStreaming( // swiftlint:disable:this function_parameter_count
+        _ args: [String],
+        cwd: String?,
+        env: [String: String]?,
+        timeout: TimeInterval,
+        stdin: Data?,
+        onStdout: (@Sendable (Data) -> Void)?,
+        onStderr: (@Sendable (Data) -> Void)?
+    ) async throws -> ShellCommandResult {
+        try await runStreaming(
+            args,
+            options: ShellStreamOptions(
+                cwd: cwd, env: env, timeout: timeout, stdin: stdin, onStdout: onStdout, onStderr: onStderr))
+    }
+}
