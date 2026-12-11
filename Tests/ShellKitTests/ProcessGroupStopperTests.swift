@@ -5,13 +5,19 @@ import Testing
 @Suite("Stopping a ledger entry stops its whole group, and only that group")
 struct ProcessGroupStopperTests {
 
-    private func spawn(_ script: String) throws -> Process {
+    private func spawn(_ script: String) throws -> (process: Process, firstLine: Pipe) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: HostPath.sh)
         process.arguments = ["-c", script]
-        process.standardOutput = FileHandle.nullDevice
+        let pipe = Pipe()
+        process.standardOutput = pipe
         try process.run()
-        return process
+        return (process, pipe)
+    }
+
+    private func grandchildPid(_ pipe: Pipe) -> Int32? {
+        let text = String(data: pipe.fileHandleForReading.availableData, encoding: .utf8) ?? ""
+        return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func entry(for process: Process, startTime: Double? = nil) -> ProcessLedgerEntry {
@@ -24,17 +30,18 @@ struct ProcessGroupStopperTests {
 
     @Test("a group whose members ignore SIGTERM is killed and reported hard-terminated")
     func stopsStubbornGroup() async throws {
-        let process = try spawn("(trap '' TERM; exec \(HostPath.sleep) 60) & trap '' TERM; wait")
-        try await Task.sleep(nanoseconds: 300_000_000)
+        let (process, pipe) = try spawn("(trap '' TERM; exec \(HostPath.sleep) 60) & echo $!; trap '' TERM; wait")
+        let grandchild = try #require(grandchildPid(pipe))
+        #expect(kill(grandchild, 0) == 0)
         let outcome = await ProcessGroupStopper.stop(entry(for: process), grace: 0.3)
         #expect(outcome == .hardTerminated)
         process.waitUntilExit()
-        #expect(kill(-process.processIdentifier, 0) != 0)
+        #expect(kill(grandchild, 0) != 0)
     }
 
     @Test("stopping the same entry again reports it already gone")
     func secondStopIsIdempotent() async throws {
-        let process = try spawn("exec \(HostPath.sleep) 60")
+        let (process, _) = try spawn("exec \(HostPath.sleep) 60")
         let recorded = entry(for: process)
         _ = await ProcessGroupStopper.stop(recorded, grace: 0.3)
         process.waitUntilExit()
@@ -43,7 +50,7 @@ struct ProcessGroupStopperTests {
 
     @Test("an entry whose pid was reused is never signalled")
     func reusedPidIsLeftAlone() async throws {
-        let process = try spawn("exec \(HostPath.sleep) 60")
+        let (process, _) = try spawn("exec \(HostPath.sleep) 60")
         defer { process.terminate(); process.waitUntilExit() }
         let stale = entry(for: process, startTime: (ProcessIdentity.startTime(of: process.processIdentifier) ?? 0) - 100_000)
         #expect(await ProcessGroupStopper.stop(stale, grace: 0.3) == .alreadyExited)
@@ -57,5 +64,17 @@ struct ProcessGroupStopperTests {
             verb: "test", command: [], cwd: nil, owner: .unknown, started: Date(), deadline: nil, intent: nil
         )
         #expect(await ProcessGroupStopper.stop(own, grace: 0.1) == .alreadyExited)
+    }
+
+    @Test("an entry with no recorded start time is never signalled: the pid cannot be told from a reused one")
+    func unverifiableEntryIsLeftAlone() async throws {
+        let (process, _) = try spawn("exec \(HostPath.sleep) 60")
+        defer { process.terminate(); process.waitUntilExit() }
+        let unknown = ProcessLedgerEntry(
+            id: "u", pid: process.processIdentifier, pgid: process.processIdentifier, startTime: nil, verb: "test",
+            command: [], cwd: nil, owner: .unknown, started: Date(), deadline: nil, intent: nil
+        )
+        #expect(await ProcessGroupStopper.stop(unknown, grace: 0.2) == .alreadyExited)
+        #expect(process.isRunning)
     }
 }

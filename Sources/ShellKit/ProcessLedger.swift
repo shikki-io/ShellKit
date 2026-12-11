@@ -24,6 +24,27 @@ public struct ProcessOwner: Codable, Sendable, Equatable {
     public static let unknown = ProcessOwner()
 }
 
+/// Why a ledger entry ended.
+public enum ProcessEndReason: String, Codable, Sendable, Equatable {
+    /// The child ran to its own end; the entry carries its exit status.
+    case exited
+    /// The deadline fired and the child was stopped.
+    case timedOut
+    /// The caller was cancelled and the child was stopped.
+    case cancelled
+    /// The run failed some other way.
+    case failed
+
+    /// The reason a run that threw ended for.
+    public init(error: any Error) {
+        switch error {
+        case ShellError.timeout: self = .timedOut
+        case is CancellationError: self = .cancelled
+        default: self = .failed
+        }
+    }
+}
+
 /// One process the fleet started: what, for whom, since when, and until when it may run.
 public struct ProcessLedgerEntry: Codable, Sendable, Equatable, Identifiable {
     public let id: String
@@ -39,11 +60,12 @@ public struct ProcessLedgerEntry: Codable, Sendable, Equatable, Identifiable {
     public let intent: String?
     public var ended: Date?
     public var exitStatus: Int32?
+    public var endReason: ProcessEndReason?
 
     public init(
         id: String, pid: Int32, pgid: Int32, startTime: Double?, verb: String, command: [String],
         cwd: String?, owner: ProcessOwner, started: Date, deadline: Date?, intent: String?,
-        ended: Date? = nil, exitStatus: Int32? = nil
+        ended: Date? = nil, exitStatus: Int32? = nil, endReason: ProcessEndReason? = nil
     ) {
         self.id = id
         self.pid = pid
@@ -58,6 +80,7 @@ public struct ProcessLedgerEntry: Codable, Sendable, Equatable, Identifiable {
         self.intent = intent
         self.ended = ended
         self.exitStatus = exitStatus
+        self.endReason = endReason
     }
 }
 
@@ -65,10 +88,12 @@ public struct ProcessLedgerEntry: Codable, Sendable, Equatable, Identifiable {
 public protocol ProcessLedger: Sendable {
     /// Write a new open entry.
     func record(_ entry: ProcessLedgerEntry) throws
-    /// Mark the entry ended, with its exit status when it had one.
-    func close(id: String, exitStatus: Int32?, ended: Date) throws
-    /// Every entry, open and closed, oldest first.
+    /// Mark the entry ended, with its exit status when it had one and the reason it ended.
+    func close(id: String, exitStatus: Int32?, reason: ProcessEndReason, ended: Date) throws
+    /// Every readable entry, open and closed, oldest first.
     func entries() throws -> [ProcessLedgerEntry]
+    /// The file names of entries that exist but cannot be decoded.
+    func unreadableEntries() throws -> [String]
 }
 
 /// A ``ProcessLedger`` that keeps one JSON file per entry in a directory the caller supplies.
@@ -84,28 +109,41 @@ public struct FileProcessLedger: ProcessLedger {
         try write(entry)
     }
 
-    public func close(id: String, exitStatus: Int32?, ended: Date) throws {
-        guard var entry = try entries().first(where: { $0.id == id }) else { return }
+    public func close(id: String, exitStatus: Int32?, reason: ProcessEndReason, ended: Date) throws {
+        let file = file(for: id)
+        guard var entry = try? codec.decode(ProcessLedgerEntry.self, from: Data(contentsOf: file)) else { return }
         entry.ended = ended
         entry.exitStatus = exitStatus
+        entry.endReason = reason
         try write(entry)
     }
 
     public func entries() throws -> [ProcessLedgerEntry] {
-        let files = (try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil
-        )) ?? []
-        return try files
-            .filter { $0.pathExtension == Self.fileExtension }
-            .map { try codec.decode(ProcessLedgerEntry.self, from: Data(contentsOf: $0)) }
+        try entryFiles()
+            .compactMap { try? codec.decode(ProcessLedgerEntry.self, from: Data(contentsOf: $0)) }
             .sorted { $0.started < $1.started }
+    }
+
+    public func unreadableEntries() throws -> [String] {
+        try entryFiles()
+            .filter { (try? codec.decode(ProcessLedgerEntry.self, from: Data(contentsOf: $0))) == nil }
+            .map(\.lastPathComponent)
+    }
+
+    private func entryFiles() throws -> [URL] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == Self.fileExtension }
+    }
+
+    private func file(for id: String) -> URL {
+        directory.appending(path: id).appendingPathExtension(Self.fileExtension)
     }
 
     private static let fileExtension = "json"
 
     private func write(_ entry: ProcessLedgerEntry) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appending(path: entry.id).appendingPathExtension(Self.fileExtension)
-        try codec.encode(entry).write(to: file, options: .atomic)
+        try codec.encode(entry).write(to: file(for: entry.id), options: .atomic)
     }
 }
