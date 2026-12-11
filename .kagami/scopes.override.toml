@@ -215,3 +215,14 @@ test_file_patterns = ["**/ShellKitTests/ProcessGroupStopTests.swift"]
 expected_test_min = 6
 timeout_seconds = 300
 description = "ShellKit — a stop reaches the whole process group, grandchildren included. Run: kagami test --scope ShellKitProcessGroup --strict"
+
+[[scopes]]
+name = "ShellKitProcessLedger"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["ProcessLedgerTests"]
+test_file_patterns = ["**/ShellKitTests/ProcessLedgerTests.swift"]
+expected_test_min = 6
+timeout_seconds = 300
+description = "ShellKit — the persistent process ledger: owner, group, deadline, closure on exit. Run: kagami test --scope ShellKitProcessLedger --strict"
