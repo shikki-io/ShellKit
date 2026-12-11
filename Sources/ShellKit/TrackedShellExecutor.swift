@@ -84,9 +84,14 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
         }
         spawned.finish()
         if let ledger, opened.withLock({ $0 }) {
-            let status = (try? outcome.get())?.exitCode
+            let status: Int32?
+            let reason: ProcessEndReason
+            switch outcome {
+            case .success(let result): (status, reason) = (result.exitCode, .exited)
+            case .failure(let error): (status, reason) = (nil, ProcessEndReason(error: error))
+            }
             do {
-                try ledger.close(id: entryID, exitStatus: status, ended: Date())
+                try ledger.close(id: entryID, exitStatus: status, reason: reason, ended: Date())
             } catch {
                 onLedgerFailure(error)
             }

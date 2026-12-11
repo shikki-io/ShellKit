@@ -223,6 +223,6 @@ package_path = "."
 test_target_name = "ShellKitTests"
 type_patterns = ["ProcessLedgerTests", "ProcessGroupStopperTests"]
 test_file_patterns = ["**/ShellKitTests/ProcessLedgerTests.swift", "**/ShellKitTests/ProcessGroupStopperTests.swift"]
-expected_test_min = 10
+expected_test_min = 15
 timeout_seconds = 300
 description = "ShellKit — the persistent process ledger: owner, group, deadline, closure on exit. Run: kagami test --scope ShellKitProcessLedger --strict"
