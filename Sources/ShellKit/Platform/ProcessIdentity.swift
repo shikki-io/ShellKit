@@ -35,7 +35,7 @@ public enum ProcessIdentity {
             let started = info.kp_proc.p_un.__p_starttime
             return Double(started.tv_sec) + Double(started.tv_usec) / 1_000_000
         #elseif os(Linux)
-            let proc = URL(filePath: PlatformPaths.pathSeparator).appending(path: "proc")
+            let proc = URL(filePath: "/proc")
             guard let stat = try? String(contentsOf: proc.appending(components: String(pid), "stat"), encoding: .utf8),
                 let system = try? String(contentsOf: proc.appending(path: "stat"), encoding: .utf8),
                 let boot = bootTime(procStat: system)
