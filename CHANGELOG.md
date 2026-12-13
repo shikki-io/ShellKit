@@ -3,9 +3,18 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
-## 0.13.1 — 2026-12-11
+## 0.14.0 — 2026-12-11
 
-PATCH: restores a call shape that 0.13.0 removed from the protocol.
+MINOR: additive API, and the fix for what 0.13.0 broke. Nothing is removed. 0.13.1 was prepared but never tagged, so its fix ships here.
+
+**New — a stop kills the whole process group** (#48). Stopping a child, by deadline, by `ProcessStopRequest` or by task cancellation, now sends SIGTERM to the group the child leads, and the SIGKILL escalation and a final sweep go to the group too. Before, the escalation hit the leader only and `stopProcess` reported `.graceful` as soon as the leader exited, so a grandchild that ignored SIGTERM outlived its parent: three orphan `swiftpm-testing-helper` processes survived a timeout that had killed `swift test`. A child that is not its own group leader never causes the caller's own group to be signalled, and a child that exits by itself is not swept. All three subprocess shapes share `stopProcess` / `stopProcessAsync`, so all three get it.
+
+**New — the process ledger** (#48). Every process a `TrackedShellExecutor` starts can be written down and found again:
+- `ProcessLedgerEntry` (pid, pgid, start time, verb, command, cwd, owner, started, deadline, intent, ended, exit status) and `ProcessOwner` (lane, session, flow correlation, spec, wave; `.unknown` when unowned).
+- `FileProcessLedger(directory:)`, one JSON file per entry through the fleet `JSONCodec`, behind the `ProcessLedger` protocol. The caller supplies the directory.
+- `ProcessIdentity`: a process's start time (sysctl on Darwin), so a reused pid is read as gone, not as the old process.
+- `ProcessGroupStopper.stop(_:grace:poll:)`: stops the group a ledger entry names (SIGTERM, the grace, then SIGKILL to the group). It is addressed by the entry, never by name or pattern, and answers `.alreadyExited` when the pid was reused or the group is the caller's own.
+- `TrackedShellExecutor.init(tracker:ledger:owner:verb:intent:onLedgerFailure:)` writes the entry at spawn and closes it on exit or timeout. A ledger failure never fails the command; it goes to `onLedgerFailure`. The existing `init(tracker:)` is unchanged and writes no ledger.
 
 **Fix — `runStreaming` called through `any ShellExecutorProtocol` compiles again.** 0.13.0 replaced the protocol requirement `runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)` with `runStreaming(_:options:)` and said "no API change". A caller holding the existential and using the old shape (shi-qa's Go runner, `GoScopeRunner`) stopped compiling, and any package that resolves ShellKit without a committed lockfile picked it up the day 0.13.0 shipped. The old shape is back as a caller overload that forwards into `ShellStreamOptions`. It is not a requirement, so conformers implement nothing new, and `TimedShellExecutor`'s own overloads still win on the concrete type. 0.13.0's release notes carry the same correction.
 
