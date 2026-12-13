@@ -159,7 +159,9 @@ extension ShellExecutorProtocol {
     ///
     /// The sinks have no defaults on purpose: a call that names neither would otherwise be ambiguous with
     /// ``run(_:cwd:env:timeout:stdin:)``.
-    public func runStreaming(
+    ///
+    /// Seven parameters is the shape being kept source-compatible, not a design choice.
+    public func runStreaming( // swiftlint:disable:this function_parameter_count
         _ args: [String],
         cwd: String?,
         env: [String: String]?,

@@ -50,6 +50,10 @@ steps:
         set -eu
         test -f Package.swift
 
+        # The local backend gives every run a throwaway HOME under /var/folders, and the swift.org toolchain this step discovers lives in the
+        # maintainer's real home. Without this the discovery below looked in an empty directory and the gate failed with "no swift.org toolchain".
+        export HOME="$$(dscl . -read /Users/$$(id -un) NFSHomeDirectory | awk '{print $$2}')"
+
         SDK_LIST=$$(swift sdk list)
         echo "installed Swift SDKs:"
         echo "$$SDK_LIST"
