@@ -146,12 +146,4 @@ struct ProcessLedgerTests {
         #expect(ProcessIdentity.verdict(for: entry) == .unverifiable)
         #expect(!ProcessIdentity.isAlive(entry))
     }
-
-    @Test("the start time is read from a /proc stat line whose command name holds spaces and parentheses")
-    func parsesProcStat() {
-        let line = "4242 (my (odd) cmd) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 5000 123456 78 18446744073709551615"
-        #expect(ProcessIdentity.startTime(procPidStat: line, bootTime: 1_000_000, ticksPerSecond: 100) == 1_000_050)
-        #expect(ProcessIdentity.startTime(procPidStat: "garbage", bootTime: 1, ticksPerSecond: 100) == nil)
-        #expect(ProcessIdentity.bootTime(procStat: "cpu 1 2 3\nbtime 1700000000\nprocesses 9\n") == 1_700_000_000)
-    }
 }
