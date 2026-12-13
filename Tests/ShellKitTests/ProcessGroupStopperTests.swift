@@ -36,7 +36,7 @@ struct ProcessGroupStopperTests {
 
     @Test("a group whose members ignore SIGTERM is killed and reported hard-terminated")
     func stopsStubbornGroup() async throws {
-        let (process, pipe) = try spawn("(trap '' TERM; exec \(HostPath.sleep) 60) & echo $!; trap '' TERM; wait")
+        let (process, pipe) = try spawn("trap '' TERM; \(HostPath.sh) -c 'trap \"\" TERM; echo $$; exec \(HostPath.sleep) 60' & wait")
         let grandchild = try #require(grandchildPid(pipe))
         #expect(kill(grandchild, 0) == 0)
         let outcome = await ProcessGroupStopper.stop(entry(for: process), grace: 0.3)
