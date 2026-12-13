@@ -19,9 +19,33 @@ public enum ProcessIdentity {
             guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
             let started = info.kp_proc.p_un.__p_starttime
             return Double(started.tv_sec) + Double(started.tv_usec) / 1_000_000
+        #elseif os(Linux)
+            let proc = URL(fileURLWithPath: "/proc", isDirectory: true)
+            guard let stat = try? String(contentsOf: proc.appending(path: String(pid)).appending(path: "stat"), encoding: .utf8),
+                let system = try? String(contentsOf: proc.appending(path: "stat"), encoding: .utf8),
+                let boot = bootTime(procStat: system)
+            else { return nil }
+            return startTime(procPidStat: stat, bootTime: boot, ticksPerSecond: Double(sysconf(Int32(_SC_CLK_TCK))))
         #else
             return nil
         #endif
+    }
+
+    /// The start time from one `/proc/<pid>/stat` line: field 22, in clock ticks after boot. The command name is the parenthesised
+    /// field 2 and may itself hold spaces and parentheses, so the fields are counted after the LAST `)`: the first of them is field 3.
+    static func startTime(procPidStat: String, bootTime: Double, ticksPerSecond: Double) -> Double? {
+        guard ticksPerSecond > 0, let close = procPidStat.lastIndex(of: ")") else { return nil }
+        let fields = procPidStat[procPidStat.index(after: close)...].split(separator: " ")
+        guard fields.count > 19, let ticks = Double(fields[19]) else { return nil }
+        return bootTime + ticks / ticksPerSecond
+    }
+
+    /// The `btime` line of `/proc/stat`: seconds since the epoch at which the machine booted.
+    static func bootTime(procStat: String) -> Double? {
+        for line in procStat.split(separator: "\n") where line.hasPrefix("btime ") {
+            return Double(line.dropFirst("btime ".count).trimmingCharacters(in: .whitespaces))
+        }
+        return nil
     }
 
     /// Whether the process the entry recorded is still the one running under its pid.
