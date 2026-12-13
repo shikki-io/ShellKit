@@ -30,7 +30,7 @@ let package = Package(
         .library(name: "ShellKit", targets: ["ShellKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.18.0"),
+        .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.21.0"),
     ],
     targets: [
         .target(
