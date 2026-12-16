@@ -100,6 +100,13 @@ func withCleanChildSignals<T: Sendable>(_ launch: @Sendable () throws -> T) reth
     try withDefaultDispositions { try withEmptySignalMask(launch) }
 }
 
+/// The group a child just spawned leads: its own, read back while it exists, since every spawn gives the child a group.
+/// A child already reaped answers `-1` to `getpgid`, so its own pid is used.
+func spawnedGroup(of pid: Int32) -> Int32 {
+    let group = getpgid(pid)
+    return group > 0 ? group : pid
+}
+
 /// Whether `pid` leads its own process group, so a group signal cannot reach the caller.
 func leadsOwnProcessGroup(_ pid: pid_t) -> Bool {
     pid > 1 && getpgid(pid) == pid && pid != getpgrp()

@@ -47,6 +47,13 @@ struct ProcessLedgerTests {
         #expect(deadline.timeIntervalSince(before) > 25 && deadline.timeIntervalSince(before) < 35)
     }
 
+    @Test("a child already gone when its group is read still leads its own group")
+    func aGoneChildLeadsItsOwnGroup() {
+        let gone: Int32 = 2_000_000_000
+        #expect(spawnedGroup(of: gone) == gone)
+        #expect(spawnedGroup(of: getpid()) == getpgrp())
+    }
+
     @Test("the entry is open while the child runs and closed with its exit status after")
     func entryClosesOnExit() async throws {
         let (ledger, directory) = try makeLedger()
