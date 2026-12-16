@@ -1,8 +1,3 @@
-//
-//  PosixSignalRelay.swift
-//  ShellKit
-//
-
 import CoreKit
 import Foundation
 
@@ -51,11 +46,8 @@ struct SignalSubscription: Sendable {
         errno = saved
     }
 
-    /// Passes the signals this process receives to whoever subscribed, through one pipe that only this type writes.
-    ///
-    /// A plain handler owns each signal while anyone is subscribed, and the previous disposition returns when the
-    /// last subscriber leaves. Nothing depends on libdispatch's own signal handler, which on Linux is never
-    /// uninstalled and is not reinstalled once a restore has overwritten it.
+    /// Passes the signals this process receives to its subscribers through one pipe; a plain handler owns each meanwhile.
+    /// The previous disposition returns with the last subscriber, and nothing depends on libdispatch's own signal handler.
     final class SignalRelay: Sendable {
         static let shared = SignalRelay()
 
