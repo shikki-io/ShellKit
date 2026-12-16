@@ -64,7 +64,7 @@ public final class DetachedProcess: Sendable {
         let executable = try Self.resolveExecutable(args)
         let sink = try Self.openSink(output, args: args)
 
-        let proc = Process()
+        let proc = Process()  // shi-doctor: process-bypass exempt — long-running-stream: temporary, expires 2027-01-31, backlog afc88856
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = Array(args.dropFirst())
         proc.standardInput = FileHandle.nullDevice
