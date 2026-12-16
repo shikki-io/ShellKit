@@ -5,12 +5,7 @@ import Testing
 @testable import ShellKitTerminal
 
 /// The pager decision, and the spawn itself.
-///
-/// The decision tests pass their own `exists` answer so the verdict never
-/// depends on which pagers happen to be installed. The spawn test runs the
-/// real path — a real child, a real pipe, a real close — with `cat` standing
-/// in for `less` and the child's output going to a file instead of the
-/// screen, so the bytes can be asserted.
+/// The decision tests inject `exists`; the spawn test runs a real child and pipe, with `cat` for `less` and a file for the screen.
 @Suite("TerminalPager pages only a terminal, only when there is too much")
 struct TerminalPagerTests {
 

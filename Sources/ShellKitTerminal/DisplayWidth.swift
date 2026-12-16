@@ -1,7 +1,3 @@
-//
-//  DisplayWidth.swift
-//  ShellKitTerminal
-//
 
 import Foundation
 
@@ -9,65 +5,17 @@ import Foundation
 
 /// Which part of an over-long cell is sacrificed.
 public enum TruncationSide: Sendable, Equatable, CaseIterable {
-    /// Keep the head, drop the tail: `"a-very-long-name" -> "a-very-lo…"`. The
-    /// default, because the left of a name, a path segment or an id is the part
-    /// that distinguishes it.
+    /// Keep the head, drop the tail (`a-very-long-name` becomes `a-very-lo…`); the default, since the left is what distinguishes.
     case tail
 
-    /// Keep both ends, drop the middle: `"a-very-long-name" -> "a-ve…name"`.
-    /// For values whose tail carries the meaning — a file path, a git ref, a
-    /// UUID whose suffix is how the operator recognises it.
+    /// Keep both ends, drop the middle (`a-ve…name`), for values whose tail carries the meaning, such as a path or a ref.
     case middle
 }
 
 // MARK: - DisplayWidth
 
-/// How many terminal COLUMNS a string occupies, and the padding and truncation
-/// that follow from it.
-///
-/// ## Why this type exists
-///
-/// A terminal lays out by column, and a column is not a `Character`. Three
-/// kinds of text break the equivalence, and all three appear in this fleet's
-/// own output:
-///
-/// - **East Asian wide characters.** `日本語テスト` is 6 `Character`s and 12
-///   columns.
-/// - **Emoji.** `🚀` is 1 `Character` and 2 columns; a ZWJ sequence like
-///   `👩‍💻` is 1 `Character` (Swift's grapheme clustering is already right
-///   here) and 2 columns.
-/// - **ANSI escapes.** `"\u{1B}[1mNAME\u{1B}[0m"` is 12 `Character`s, 4
-///   columns, and 0 of the escape bytes may be counted or cut.
-///
-/// Measured against the renderer this one extracts: shikki's
-/// `ShiKit/TUI/TerminalTable.swift` counted ANSI correctly (its
-/// `TerminalOutput.visibleLength` strips escapes) but counted WIDTH as
-/// `Character` count, and truncated with `String.prefix(_:)`, which counts
-/// `Character`s including escape bytes. Rendering a 10-column cell holding
-/// `日本語テスト` padded it to 10 "characters" = 12 columns and pushed the box's
-/// right edge 2 columns out; `🚀🚀🚀` pushed it 3. Both are reproduced as
-/// fixtures in `BoxedTableParityTests`.
-///
-/// Width is therefore written ONCE, here, and every other type in this module
-/// measures through it.
-///
-/// ## The width rule
-///
-/// Per grapheme cluster, deciding from the cluster's first scalar unless an
-/// emoji presentation selector overrides it:
-///
-/// | Cluster                                   | Columns |
-/// |-------------------------------------------|---------|
-/// | control, or a cluster opening with a mark | 0       |
-/// | East Asian Wide or Fullwidth              | 2       |
-/// | emoji presentation (incl. `U+FE0F`)       | 2       |
-/// | text presentation (`U+FE0E`)              | 1       |
-/// | everything else                           | 1       |
-///
-/// This is the `wcwidth(3)` convention every terminal emulator implements. It
-/// is a convention, not a measurement of the operator's font: a terminal using
-/// a font that draws an ambiguous-width character at some other size will
-/// disagree, and no in-process rule can know that.
+/// How many terminal columns a string occupies, and the padding and truncation that follow from it.
+/// Wide East Asian characters and emoji take 2 columns, controls and marks 0, and ANSI escapes are never counted or cut.
 public enum DisplayWidth {
 
     // MARK: - Measuring
@@ -113,22 +61,8 @@ public enum DisplayWidth {
 
     // MARK: - Fitting
 
-    /// `string` cut to at most `width` columns, escapes preserved and never
-    /// counted.
-    ///
-    /// Returns `string` unchanged when it already fits, so a caller cannot tell
-    /// a fitting cell from an untouched one — which is what makes the extracted
-    /// renderer byte-identical to its predecessor on text that fits.
-    ///
-    /// - Parameters:
-    ///   - ellipsis: appended (or inserted, for ``TruncationSide/middle``) to
-    ///     mark the cut, and counted against `width`. Pass `""` for a hard cut
-    ///     with no marker. When the ellipsis alone is as wide as `width` there
-    ///     is no room to mark anything and the cut is hard.
-    ///   - side: which part survives.
-    /// - Returns: a string of at most `width` columns. A reset (`ESC[0m`) is
-    ///   appended only when the kept text actually opened an escape, so colour
-    ///   cannot bleed past a cut cell and a plain cell stays byte-for-byte plain.
+    /// `string` cut to at most `width` columns, escapes preserved and never counted; unchanged when it already fits.
+    /// `ellipsis` marks the cut and counts against `width`; a reset is appended only when the kept text opened an escape.
     public static func truncate(
         _ string: String,
         to width: Int,
@@ -248,17 +182,8 @@ public enum DisplayWidth {
         }
     }
 
-    /// Split `string` into escape sequences and visible clusters.
-    ///
-    /// `ESC` is a control character, so Unicode grapheme breaking always ends a
-    /// cluster at it — which is why this can scan `Character`s rather than
-    /// scalars and still never split an escape across two tokens.
-    ///
-    /// Recognised: CSI (`ESC [` … final byte `0x40...0x7E`, the form every SGR
-    /// colour takes), OSC (`ESC ]` … `BEL` or `ESC \`, used for hyperlinks and
-    /// window titles), and the two-character escapes. An `ESC` at the very end
-    /// of the string is treated as a visible character of width 0 rather than
-    /// dropped, so no byte disappears.
+    /// Split `string` into escape sequences (CSI, OSC and two-character escapes) and visible clusters.
+    /// A trailing lone `ESC` is kept as a visible width-0 cluster, so no byte disappears.
     static func tokens(of string: String) -> [Token] {
         let characters = Array(string)
         var out: [Token] = []
@@ -305,13 +230,8 @@ public enum DisplayWidth {
 
     // MARK: - East Asian width
 
-    /// East Asian Wide (W) and Fullwidth (F) ranges, sorted and disjoint so a
-    /// lookup is a binary search rather than a 20-way comparison per character.
-    ///
-    /// Ambiguous (A) is deliberately absent and counted as 1: its width depends
-    /// on the operator's font and locale, and the only two defensible answers
-    /// are "1" or "ask the terminal". Guessing 2 would misalign every box drawn
-    /// in a Western locale, which is the common case here.
+    /// East Asian Wide and Fullwidth ranges, sorted and disjoint so a lookup is a binary search.
+    /// Ambiguous is absent and counted as 1: its width depends on the font, and guessing 2 would misalign Western locales.
     private static let wideRanges: [ClosedRange<UInt32>] = [
         0x1100...0x115F,
         0x2E80...0x303E,

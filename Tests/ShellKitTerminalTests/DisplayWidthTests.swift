@@ -1,10 +1,7 @@
 import Testing
 @testable import ShellKitTerminal
 
-/// The width rule everything else in the module measures through. CJK and
-/// emoji are the two cases the renderer this extracts got wrong, so they are
-/// asserted here as values before they are asserted as boxes in
-/// `BoxedTableParityTests`.
+/// The width rule everything else measures through; CJK and emoji are asserted here as values before they are asserted as boxes.
 @Suite("DisplayWidth counts terminal columns, not characters")
 struct DisplayWidthTests {
 

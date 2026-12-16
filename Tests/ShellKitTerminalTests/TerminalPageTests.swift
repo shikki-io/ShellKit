@@ -3,9 +3,7 @@ import Foundation
 import Testing
 @testable import ShellKitTerminal
 
-/// Paging, including the two cases a list verb gets wrong most often: the page
-/// past the end, and the difference between "the list is empty" and "this page
-/// is empty".
+/// Paging, including the page past the end and the difference between an empty list and an empty page.
 @Suite("Page slices a list and says where the slice sits")
 struct TerminalPageTests {
 

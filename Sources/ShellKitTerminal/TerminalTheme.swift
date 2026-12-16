@@ -1,22 +1,10 @@
-//
-//  TerminalTheme.swift
-//  ShellKitTerminal
-//
 
 import Foundation
 
 // MARK: - TerminalRole
 
-/// What a piece of text MEANS, never what colour it is.
-///
-/// The eight roles are not a new vocabulary: they are the semantic API the
-/// fleet's validated command-output-styler specification already names, moved
-/// to the layer that renders. A caller says `.warn`; whether that is yellow,
-/// bold, or nothing at all is the theme's business and the operator's choice.
-///
-/// Roles are closed on purpose. An open set (`style(_:ansiCode:)`) would let
-/// every call site invent its own colour again, which is the state this module
-/// replaces — four renderers in one repository, each with its own constants.
+/// What a piece of text means, never what colour it is: eight closed roles, so no call site invents its own colour.
+/// A caller says `.warn`; whether that is yellow, bold or nothing is the theme's business.
 public enum TerminalRole: String, Sendable, Equatable, CaseIterable {
     /// An operation that succeeded.
     case success
@@ -38,19 +26,8 @@ public enum TerminalRole: String, Sendable, Equatable, CaseIterable {
 
 // MARK: - TerminalTheme
 
-/// Turns a role into styled text.
-///
-/// ShellKit depends on CoreKit alone, so this is a PROTOCOL and not an
-/// implementation of the fleet's real palette: the host owns the operator's
-/// theme (shikki resolves a base16 scheme from the operator's configuration)
-/// and injects it here. Two implementations ship with the renderer —
-/// ``PlainTheme``, which is also the safe answer whenever colour is in doubt,
-/// and ``ANSITheme`` for a caller with no host theme at all.
-///
-/// A conformer must be pure: ``style(_:as:)`` is called once per cell during
-/// layout and must not read the environment, the terminal or a clock. It must
-/// also never change the text's display width — it may only wrap it in escape
-/// sequences — because layout has already measured the unstyled string.
+/// Turns a role into styled text; a protocol because the host owns the operator's palette and injects it.
+/// A conformer must be pure and may only wrap text in escapes, never change its display width, as layout measured it first.
 public protocol TerminalTheme: Sendable {
     /// `text` dressed for `role`, with its display width unchanged.
     func style(_ text: String, as role: TerminalRole) -> String
@@ -58,12 +35,7 @@ public protocol TerminalTheme: Sendable {
 
 // MARK: - PlainTheme
 
-/// Returns every string exactly as given.
-///
-/// The fallback for a pipe, for `NO_COLOR`, for a dumb terminal, and for a
-/// host whose theme failed to resolve. Returning the input unchanged (rather
-/// than stripping, or emitting an empty escape) is what lets a test assert
-/// byte-equality between piped output and a hand-written fixture.
+/// Returns every string exactly as given: the fallback for a pipe, `NO_COLOR`, a dumb terminal or a theme that failed to resolve.
 public struct PlainTheme: TerminalTheme {
     public init() {}
 
@@ -87,11 +59,7 @@ public enum ANSIStyle {
 
 // MARK: - ANSITheme
 
-/// A minimal 8-colour theme, for a caller with no host palette to inject.
-///
-/// Deliberately plain ANSI rather than 256-colour or truecolour: this is the
-/// floor every terminal supports, and anything richer is the host's to provide
-/// through its own ``TerminalTheme``.
+/// A minimal 8-colour theme for a caller with no host palette; plain ANSI, the floor every terminal supports.
 public struct ANSITheme: TerminalTheme {
     public init() {}
 
@@ -117,12 +85,8 @@ public struct ANSITheme: TerminalTheme {
 // MARK: - Resolution
 
 public extension TerminalTheme where Self == PlainTheme {
-    /// The theme a given terminal is allowed to use: `preferred` when the
-    /// terminal accepts colour at all, ``PlainTheme`` otherwise.
-    ///
-    /// Every caller resolves through here rather than testing `isTTY` itself,
-    /// so the rule that a pipe and `NO_COLOR` see no escape byte is enforced in
-    /// one place. ``TerminalInfo/allowsColor`` is where that decision is made.
+    /// The theme a terminal is allowed to use: `preferred` when it accepts colour, ``PlainTheme`` otherwise.
+    /// Every caller resolves through here, so a pipe and `NO_COLOR` seeing no escape byte is enforced in one place.
     static func resolved(
         for terminal: TerminalInfo,
         preferred: @autoclosure () -> any TerminalTheme = ANSITheme()

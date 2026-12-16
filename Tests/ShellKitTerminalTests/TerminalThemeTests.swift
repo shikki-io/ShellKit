@@ -2,9 +2,7 @@ import CoreKit
 import Testing
 @testable import ShellKitTerminal
 
-/// The degradation rule: a pipe, `NO_COLOR` and a dumb terminal see no escape
-/// byte. Asserted on the device resolution and on the theme, because either
-/// one getting it wrong puts colour into a log file.
+/// The degradation rule: a pipe, `NO_COLOR` and a dumb terminal see no escape byte, asserted on resolution and on the theme.
 @Suite("A terminal that cannot take colour is never sent any")
 struct TerminalThemeTests {
 

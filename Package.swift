@@ -28,7 +28,6 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ShellKit", targets: ["ShellKit"]),
-        // WHY: the terminal renderer is its own product, and takes NO shikki-plugin-api dependency — plugin-api already depends on ShellKit (`ProjectAnalyzer` spawns `git`), so the reverse edge is a cycle SwiftPM refuses; the host adapts plugin-api's documents onto the renderer's own protocols.
         .library(name: "ShellKitTerminal", targets: ["ShellKitTerminal"]),
     ],
     dependencies: [

@@ -1,7 +1,3 @@
-//
-//  TerminalPager.swift
-//  ShellKitTerminal
-//
 
 import CoreKit
 import Foundation
@@ -9,11 +5,7 @@ import ShellKit
 
 // MARK: - PagerDecision
 
-/// Whether output goes through a pager, and when it does not, why.
-///
-/// A decision rather than a `Bool`, because "we did not page" has four
-/// different causes and the one that applies is what a `--debug` run, and a
-/// test, need to see.
+/// Whether output goes through a pager and, when it does not, why: four causes a `--debug` run and a test need to see.
 public enum PagerDecision: Sendable, Equatable {
     /// Spawn `command` and write the content to its stdin.
     case page(command: [String])
@@ -30,31 +22,8 @@ public enum PagerDecision: Sendable, Equatable {
 
 // MARK: - TerminalPager
 
-/// Sends long output through the operator's pager, and decides when not to.
-///
-/// ## Why the decision is separate from the spawn
-///
-/// ``decide(contentLines:terminal:noPager:environment:)`` is pure and total:
-/// it reads nothing, spawns nothing, and returns the reason for its answer, so
-/// every rule below is pinned by a test with a literal device. ``run(_:_:)``
-/// is the only part that touches a process, and it is deliberately thin.
-///
-/// ## The rules
-///
-/// Paging happens only when ALL of these hold — the first that fails is the
-/// returned reason:
-///
-/// 1. The result stream is a terminal. Piping into `less` is how a pager ends
-///    up writing escape sequences into a log file.
-/// 2. `--no-pager` was not given.
-/// 3. The content is taller than the terminal. A 5-line list does not deserve
-///    a full-screen program.
-/// 4. A pager exists: `PAGER`, else `less`, else `more`.
-///
-/// `less` is given `-F -R -X`: quit if it fits anyway, pass colour through,
-/// and do not clear the screen on exit — so a short answer stays visible after
-/// the pager quits, which is the behaviour an operator expects of a CLI and
-/// not of a file viewer.
+/// Sends long output through the operator's pager, and decides when not to; the decision is pure and ``run(_:_:)`` is thin.
+/// It pages only on a terminal, without `--no-pager`, for content taller than it, when a pager exists; `less` gets `-F -R -X`.
 public enum TerminalPager {
 
     /// The pager used when `PAGER` is unset, in order of preference.
@@ -62,16 +31,7 @@ public enum TerminalPager {
 
     // MARK: - Deciding
 
-    /// Whether `contentLines` of output should be paged on this device.
-    ///
-    /// - Parameters:
-    ///   - contentLines: how many lines the renderer produced.
-    ///   - terminal: the device, from ``TerminalInfo/detect()`` at the edge.
-    ///   - noPager: the `--no-pager` flag.
-    ///   - environment: supplies `PAGER`.
-    ///   - exists: whether a command name can be run here. Defaults to a `PATH`
-    ///     lookup; a test passes its own answer so the verdict does not depend
-    ///     on what happens to be installed.
+    /// Whether `contentLines` of output should be paged on this device; `exists` is injectable so a test ignores installed pagers.
     public static func decide(
         contentLines: Int,
         terminal: TerminalInfo,
@@ -95,47 +55,15 @@ public enum TerminalPager {
         return .noPagerAvailable
     }
 
-    /// Whether `name` names something runnable here.
-    ///
-    /// The kit's own ``ExecutableResolver`` answers this — the same `PATH`
-    /// walk, `PATHEXT` handling and absolute-path rule every other spawn in
-    /// ShellKit goes through — so a pager is found exactly the way the child
-    /// that runs it will be found.
+    /// Whether `name` names something runnable here, answered by ``ExecutableResolver`` as every other spawn in ShellKit is.
     public static func isExecutable(_ name: String) -> Bool {
         ExecutableResolver.resolve(name) != nil
     }
 
     // MARK: - Running
 
-    /// Spawn `command` and feed it `lines`.
-    ///
-    /// The child is attached to the caller's terminal for output and keyboard
-    /// — it is the operator who scrolls it — while its stdin is a pipe this
-    /// function writes and then closes. The close is what tells the pager the
-    /// document ended; without it `less` waits forever on a document that is
-    /// already complete.
-    ///
-    /// The write happens on a detached task because a pager stops reading once
-    /// its buffer is full and does not resume until the operator scrolls: a
-    /// synchronous write of a long list would deadlock against a child that is
-    /// waiting for a keypress. This is the same pipe-deadlock the kit's
-    /// executors exist to avoid, arriving from the other direction.
-    ///
-    /// The READ end is closed in this process as soon as the child is spawned,
-    /// which is the half that is easy to forget: the child holds its own copy,
-    /// so the only effect here is that the pipe now has exactly one reader. An
-    /// operator who quits `less` on page one then closes the last reader, the
-    /// blocked write fails with `EPIPE`, and the writer task ends. Left open,
-    /// that task would block on a full pipe with nobody draining it and leak
-    /// for the life of the process.
-    ///
-    /// - Parameters:
-    ///   - output: where the pager's own output goes. Defaults to this
-    ///     process's standard output — the operator's screen. A caller
-    ///     verifying this path passes a file handle instead.
-    /// - Returns: the pager's exit result.
-    /// - Throws: whatever ``TerminalProcess/run(_:cwd:env:deadline:attachment:forwardedSignals:stop:onSpawn:)``
-    ///   throws — a launch failure, or `CancellationError`.
+    /// Spawn `command` and feed it `lines` on a pipe that is closed afterwards, so the pager knows the document ended.
+    /// The write is detached and the read end closed here, so quitting the pager neither deadlocks nor leaks the writer task.
     @discardableResult
     public static func run(
         _ command: [String],
@@ -165,12 +93,7 @@ public enum TerminalPager {
         )
     }
 
-    /// Decide, then either page `lines` or hand them back to be printed.
-    ///
-    /// - Returns: `nil` when the content was paged, the lines when the caller
-    ///   should print them itself. A caller writes
-    ///   `if let lines = try await TerminalPager.pageOrReturn(...) { print(...) }`
-    ///   and never has to repeat the four rules.
+    /// Decide, then either page `lines` and return `nil`, or hand them back for the caller to print.
     public static func pageOrReturn(
         _ lines: [String],
         terminal: TerminalInfo,

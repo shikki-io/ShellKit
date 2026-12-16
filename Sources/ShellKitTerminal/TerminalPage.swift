@@ -1,18 +1,10 @@
-//
-//  TerminalPage.swift
-//  ShellKitTerminal
-//
 
 import Foundation
 
 // MARK: - PageRequest
 
-/// Which slice of a list the caller asked for.
-///
-/// Built from the `--page`, `--page-size` and `--all` flags a list verb
-/// declares. A value, so the same request can be answered by the terminal
-/// renderer and serialised into a machine payload without the two disagreeing
-/// about what page 2 is.
+/// Which slice of a list the caller asked for, built from the `--page`, `--page-size` and `--all` flags.
+/// A value, so the terminal renderer and a machine payload agree about what page 2 is.
 public struct PageRequest: Sendable, Equatable {
 
     /// 1-based. A number below 1 is read as 1: page 0 is a typo, not an error
@@ -43,11 +35,7 @@ public struct Page<Item: Sendable>: Sendable {
     /// The items on this page. Empty when the request ran past the end.
     public let items: [Item]
 
-    /// 1-based page number, as asked for — NOT clamped to ``pageCount``.
-    ///
-    /// Asking for page 9 of 3 reports 9 with no items, because clamping would
-    /// answer a different question than the one asked and a script paging in a
-    /// loop would never see the end.
+    /// 1-based page number, as asked for and not clamped to ``pageCount``, so a script paging in a loop sees the end.
     public let number: Int
 
     /// Items per page.
@@ -93,15 +81,8 @@ public struct Page<Item: Sendable>: Sendable {
         )
     }
 
-    /// The line printed under a page, or `nil` when there is nothing to say —
-    /// the list fit on one page, so a footer would be noise.
-    ///
-    /// Names the flag that reaches the next page rather than describing it, so
-    /// the operator can copy it:
-    /// `page 2 of 7, 135 items, next: --page 3`.
-    ///
-    /// Past the end it states that instead of pretending to be a page:
-    /// `page 9 of 3, 135 items — past the end`.
+    /// The line printed under a page, or `nil` when the list fit on one page: `page 2 of 7, 135 items, next: --page 3`.
+    /// It names the flag for the next page, and past the end it says so: `page 9 of 3, 135 items — past the end`.
     public func footer(nextFlag: String = "--page") -> String? {
         guard pageCount > 1 || isPastEnd else { return nil }
         let head = "page \(number) of \(pageCount), \(total) item\(total == 1 ? "" : "s")"
@@ -110,10 +91,7 @@ public struct Page<Item: Sendable>: Sendable {
         return head + ", next: \(nextFlag) \(next)"
     }
 
-    /// What a page reports when it holds nothing, which is not the same as a
-    /// list that holds nothing: `nil` here means "there are items, just not on
-    /// this page" and the caller should print ``footer(nextFlag:)`` instead of
-    /// an empty-list message.
+    /// What a page reports when it holds nothing: `nil` means items exist off this page, so the caller prints the footer.
     public var emptyReason: EmptyReason? {
         guard items.isEmpty else { return nil }
         return total == 0 ? .listIsEmpty : .pastEnd

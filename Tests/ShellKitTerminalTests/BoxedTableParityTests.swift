@@ -3,19 +3,8 @@ import Testing
 
 // MARK: - Golden
 
-/// Output CAPTURED FROM THE PREDECESSOR, not re-derived here.
-///
-/// Every array below is the verbatim return of shikki's
-/// `ShiKit/TUI/TerminalTable.render(rows:an:)` — the renderer this module
-/// extracts — compiled and run against the inputs named by each case, with
-/// `an: { _ in "" }` (the non-TTY path, which is what a fixture can assert).
-/// They are emitted as Swift literals by the capture rather than transcribed,
-/// so a stray space cannot enter by hand.
-///
-/// They are the contract of the extraction: ``BoxedTable`` is a replacement
-/// only if it reproduces them. Where it deliberately does NOT — the last two
-/// — the predecessor's output is kept anyway, as the evidence of the defect
-/// being fixed.
+/// Output captured from the predecessor, `TerminalTable.render(rows:an:)` run on the non-TTY path, as Swift literals.
+/// They are the contract of the extraction; the last two deliberately differ and are kept as evidence of the fixed defect.
 private enum Golden {
     static let ascii = [
         "┌──────────────────────────────┐",
@@ -59,9 +48,7 @@ private enum Golden {
         "└────────────────┘",
     ]
 
-    /// The defect: `日本語テスト` is 6 characters and 12 columns, padded to 10
-    /// "characters", so this row's right edge sits 2 columns past every other
-    /// row's.
+    /// The defect: `日本語テスト` is 6 characters and 12 columns, padded to 10 characters, so the right edge sits 2 columns out.
     static let cjk = [
         "┌──────────────────────────────┐",
         "│              Pool            │",
@@ -86,10 +73,7 @@ private enum Golden {
 
 // MARK: - BoxedTableParityTests
 
-/// The extraction is behaviour-preserving where the predecessor was right, and
-/// deliberately different where it was wrong. Both halves are asserted,
-/// because an extraction that silently changed output would be a rewrite, and
-/// one that reproduced the width defect would not be worth making.
+/// The extraction preserves behaviour where the predecessor was right and differs where it was wrong; both halves are asserted.
 @Suite("BoxedTable reproduces the renderer it extracts")
 struct BoxedTableParityTests {
 
