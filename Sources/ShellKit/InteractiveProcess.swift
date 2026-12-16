@@ -239,7 +239,7 @@ public final class InteractiveProcess: Sendable {
         }
         #endif
 
-        let proc = Process()
+        let proc = Process()  // shi-doctor: process-bypass exempt — interactive-stdin: temporary, expires 2027-01-31, backlog afc88856
         proc.executableURL = URL(fileURLWithPath: executablePath)
         proc.arguments = arguments
         proc.standardInput = stdinPipe
