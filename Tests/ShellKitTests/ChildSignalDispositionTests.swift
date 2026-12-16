@@ -19,4 +19,27 @@ struct ChildSignalDispositionTests {
 
         #expect(result.stdoutString.contains("trapped"), "the child inherited the ignore: \(result.stdoutString)")
     }
+
+    @Test("the ignore is back in this process once the child is spawned")
+    func theIgnoreIsRestoredAfterTheSpawn() async throws {
+        let ignored = try #require(ignoreSignal(TerminalSignal.terminate))
+        defer { ignored.restore() }
+
+        _ = try await TimedShellExecutor().run(
+            [HostPath.sh, "-c", "exit 0"], cwd: nil, env: nil, timeout: 10, stdin: nil
+        )
+
+        #expect(isSignalIgnored(TerminalSignal.terminate))
+    }
+
+    @Test("a signal this process does not ignore is left alone by a spawn")
+    func aSpawnLeavesOtherDispositionsAlone() async throws {
+        #expect(!isSignalIgnored(TerminalSignal.windowChanged))
+
+        _ = try await TimedShellExecutor().run(
+            [HostPath.sh, "-c", "exit 0"], cwd: nil, env: nil, timeout: 10, stdin: nil
+        )
+
+        #expect(!isSignalIgnored(TerminalSignal.windowChanged))
+    }
 }

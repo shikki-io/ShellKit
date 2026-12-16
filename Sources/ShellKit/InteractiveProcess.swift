@@ -267,7 +267,7 @@ public final class InteractiveProcess: Sendable {
         stderrPump.start()
 
         do {
-            try withEmptySignalMask { try proc.run() }
+            try withCleanChildSignals { try proc.run() }
             launchedBox.withLock { $0 = true }
         } catch {
             stderrPump.stop(waiting: true)

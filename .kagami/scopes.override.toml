@@ -42,7 +42,7 @@ test_file_patterns = [
 # 12 -> 35, raised because the POPULATION grew, never to make a run fit: the
 # old floor of 12 sat under an actual 23 (18 + 5). 35 = 18 + 5 + 5 + 3 + 3 + 1,
 # and it is the number a --strict run measures, not an estimate.
-expected_test_min = 36
+expected_test_min = 38
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor: pipe/deadlock, timeout, concurrency cap, exit codes, and the launch plan (absolute executable execs directly so DYLD_* survive)."
 

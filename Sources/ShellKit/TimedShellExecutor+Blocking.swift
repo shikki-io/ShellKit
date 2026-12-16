@@ -92,7 +92,7 @@ extension TimedShellExecutor {
         process.terminationHandler = { _ in exited.signal() }
         defer { stop.detach() }
         do {
-            try withEmptySignalMask { try process.run() }
+            try withCleanChildSignals { try process.run() }
         } catch {
             throw ShellError.launchFailed(args: spec.args, underlying: error.localizedDescription)
         }
