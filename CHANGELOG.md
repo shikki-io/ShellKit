@@ -3,6 +3,26 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.15.0 — 2026-12-16
+
+MINOR, pre-1.0, with **one source break in the process ledger API**. Requires CoreKit 0.21.0. Nothing in shikki, AIKit, ShikkiMCP or shikki-chat-mcp references the ledger, so no fleet consumer is affected.
+
+**BREAKING — `ProcessLedger.close` takes the reason the entry ended** (#52). `close(id:exitStatus:ended:)` becomes `close(id:exitStatus:reason:ended:)`, on the `ProcessLedger` protocol and on `FileProcessLedger`. A conformer must add the parameter, and a caller must pass a `ProcessEndReason`: `exited`, `timedOut`, `cancelled` or `failed` (`ProcessEndReason(error:)` maps an error to one). An entry carries it as `endReason`.
+
+**New — `ShellKitTerminal`, a product for terminal output** (#54). The renderer extracted from shikki's `TerminalTable`, with widths measured in display columns instead of `Character`s, so a `日本語テスト` cell or a `🚀🚀🚀` cell no longer pushes a box's right edge out. It depends on ShellKit and CoreKit. It ships `BoxedTable` and `TerminalTableLayout` (columns by priority, narrowed and dropped to fit), `TerminalColumn`, `DisplayWidth` (columns, padding, truncation with escapes preserved), `TerminalInfo` (size and colour, resolved once at the edge of a command), `PageRequest`, `Page` and `PageEnvelope`, `TerminalPager` (a pure decision and a spawn through `TerminalProcess`), and `TerminalTheme` with `PlainTheme` and `ANSITheme`. The host injects its own palette; the module takes no dependency on shikki-plugin-api.
+
+**New — a process identity verdict, and a ledger that says why it ended and what it could not read** (#52). `ProcessIdentity.verdict(for:)` answers `gone`, `sameProcess`, `differentProcess` or `unverifiable`, with a named `startTimeTolerance`. A pid that runs but cannot be compared is `unverifiable` and is never signalled; `ProcessGroupStopper` and `isAlive` use the same verdict. `FileProcessLedger.unreadableEntries()` lists the files it skipped, so one undecodable entry no longer fails every later `close`, which now reads its entry by id.
+
+**Fix — a spawned child starts with default signal dispositions** (#56). swift-corelibs-foundation's `Process` passes only `POSIX_SPAWN_SETPGROUP`, so on Linux a child inherited every signal this process had ignored at that instant, and a non-interactive `sh` cannot trap a signal ignored on entry. Every spawn now empties the signal mask and swaps each ignored signal to a no-op handler for the length of the spawn, under one lock the forwarder's own changes also take, so the child starts with defaults and the parent is never left with a default action.
+
+**Fix — `TerminalProcess` forwards signals on every run, not only the first, on Linux** (#56). The forwarder used libdispatch signal sources, which on Linux install a handler that is never uninstalled; the forwarder's restore overwrote it and libdispatch never reinstalled it, so the second run in a process lost forwarding for good. Signals now go through one pipe that a plain handler writes and the forwarder reads, and the previous disposition returns when the last forwarder leaves. A signal that cannot be caught, such as SIGKILL, is still not reported as forwarded.
+
+**Internal — `DetachedProcess` and `InteractiveProcess` build their child through the shared `makeChildProcess` seam** (#55). The working directory and environment merge are decided in one place. No behaviour changes for an absolute executable; a relative `InteractiveProcess.executablePath`, which its documentation excludes, would now go through the launch plan. The temporary `ProcessBypassTimedShell` exemptions on the two wrappers are gone.
+
+**Internal — the Linux test run is reliable** (#56). Develop's Linux build was red from pipeline 89 with failures that moved between runs. Four causes were found and fixed: the two items above; `ProcessGroupStopperTests` spawned through a raw `Process().run()` on a pool thread that blocks signals, so two tests waited out `sleep 60` and pinned the cooperative pool (120.8 s for the suite, now 0.45 s); and `processIsGone` could report a reaped process as alive. Measured in the CI image on a Linux VM, a whole parallel run went from 60 s with failing tests to about 4 s, 200 of 200.
+
+**Changed — CoreKit floor is 0.21.0** (#53).
+
 ## 0.14.0 — 2026-12-11
 
 MINOR: additive API, and the fix for what 0.13.0 broke. Nothing is removed. 0.13.1 was prepared but never tagged, so its fix ships here.
