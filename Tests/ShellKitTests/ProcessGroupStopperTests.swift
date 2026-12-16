@@ -11,7 +11,7 @@ struct ProcessGroupStopperTests {
         process.arguments = ["-c", script]
         let pipe = Pipe()
         process.standardOutput = pipe
-        try process.run()
+        try withCleanChildSignals { try process.run() }
         return (process, pipe)
     }
 
