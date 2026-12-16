@@ -239,20 +239,11 @@ public final class InteractiveProcess: Sendable {
         }
         #endif
 
-        let proc = Process()  // shi-doctor: process-bypass exempt — interactive-stdin: temporary, expires 2027-01-31, backlog afc88856
-        proc.executableURL = URL(fileURLWithPath: executablePath)
-        proc.arguments = arguments
+        let proc = makeChildProcess(
+            ChildSpec(args: [executablePath] + arguments, cwd: currentDirectory, env: environment))
         proc.standardInput = stdinPipe
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
-        if !environment.isEmpty {
-            var merged = ProcessInfo.processInfo.environment
-            for (k, v) in environment { merged[k] = v }
-            proc.environment = merged
-        }
-        if let currentDirectory {
-            proc.currentDirectoryURL = URL(fileURLWithPath: currentDirectory)
-        }
 
         process = proc
         stdinWriter = stdinPipe.fileHandleForWriting
