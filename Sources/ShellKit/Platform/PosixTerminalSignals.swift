@@ -3,6 +3,7 @@
 //  ShellKit
 //
 
+import CoreKit
 import Foundation
 
 #if canImport(Darwin)
@@ -113,7 +114,7 @@ struct SignalDisposition: Sendable {
         /// crossed from one test to the next, exactly as it would cross from one
         /// `run` to the next in a real process.
         func restore() {
-            signal(number, previous ?? SIG_DFL)
+            signalDispositionLock.withLock { _ in _ = signal(number, previous ?? SIG_DFL) }
         }
     #else
         fileprivate init(number: Int32, previous: CSignalHandler?) { self.number = number }
@@ -169,7 +170,7 @@ func isIgnorableSignal(_ number: Int32) -> Bool {
 func ignoreSignal(_ number: Int32) -> SignalDisposition? {
     guard isIgnorableSignal(number) else { return nil }
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        let previous: CSignalHandler? = signal(number, SIG_IGN)
+        let previous: CSignalHandler? = signalDispositionLock.withLock { _ in signal(number, SIG_IGN) }
         return SignalDisposition(number: number, previous: previous)
     #else
         return nil
@@ -191,9 +192,62 @@ func ignoreSignal(_ number: Int32) -> SignalDisposition? {
 func installSignalHandler(_ number: Int32, _ handler: @escaping CSignalHandlerInput) -> SignalDisposition? {
     guard isIgnorableSignal(number) else { return nil }
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-        let previous: CSignalHandler? = signal(number, handler)
+        let previous: CSignalHandler? = signalDispositionLock.withLock { _ in signal(number, handler) }
         return SignalDisposition(number: number, previous: previous)
     #else
         return nil
+    #endif
+}
+
+#if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    /// Serialises every change to this process's signal dispositions: a forwarder taking one over or giving it back,
+    /// and ``withDefaultDispositions(_:)`` lending it out for a spawn.
+    let signalDispositionLock = LockedState<Void>(())
+
+    private let noopSignalHandler: CSignalHandler = { _ in }
+
+    /// The signals a spawn leaves alone: synchronous faults a crash reporter owns, and the child-exit
+    /// notification the runtime waits on. Neither is something a child would want reset on its behalf.
+    private let spawnExemptSignals: Set<Int32> = [SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS, SIGCHLD]
+#endif
+
+/// `SIG_IGN` is `(void (*)(int))1` in every libc this target builds against.
+private let ignoredHandlerBits = 1
+
+/// Whether this process currently ignores `number`.
+func isSignalIgnored(_ number: Int32) -> Bool {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+        guard isIgnorableSignal(number) else { return false }
+        var action = sigaction()
+        guard sigaction(number, nil, &action) == 0 else { return false }
+        #if canImport(Darwin)
+            let handler = action.__sigaction_u.__sa_handler
+        #elseif canImport(Glibc)
+            let handler = action.__sigaction_handler.sa_handler
+        #else
+            let handler = action.__sa_handler.sa_handler
+        #endif
+        return unsafeBitCast(handler, to: Int.self) == ignoredHandlerBits
+    #else
+        return false
+    #endif
+}
+
+/// Runs `launch`, a synchronous spawn, so the child starts with default dispositions for each signal this process ignores.
+/// Each is swapped to a no-op handler for the spawn and put back after; a handled signal resets across `exec`.
+func withDefaultDispositions<T: Sendable>(_ launch: @Sendable () throws -> T) rethrows -> T {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+        return try signalDispositionLock.withLock { _ in
+            var swapped: [Int32] = []
+            for number in 1..<NSIG where isIgnorableSignal(number) && !spawnExemptSignals.contains(number) {
+                guard isSignalIgnored(number) else { continue }
+                signal(number, noopSignalHandler)
+                swapped.append(number)
+            }
+            defer { for number in swapped { signal(number, SIG_IGN) } }
+            return try launch()
+        }
+    #else
+        return try launch()
     #endif
 }

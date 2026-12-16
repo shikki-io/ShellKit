@@ -94,6 +94,12 @@ func withEmptySignalMask<T>(_ launch: () throws -> T) rethrows -> T {
     return try launch()
 }
 
+/// Runs `launch`, a synchronous spawn, with the signal state a child should start from: an empty mask and no
+/// inherited ignores.
+func withCleanChildSignals<T: Sendable>(_ launch: @Sendable () throws -> T) rethrows -> T {
+    try withDefaultDispositions { try withEmptySignalMask(launch) }
+}
+
 /// Whether `pid` leads its own process group, so a group signal cannot reach the caller.
 func leadsOwnProcessGroup(_ pid: pid_t) -> Bool {
     pid > 1 && getpgid(pid) == pid && pid != getpgrp()

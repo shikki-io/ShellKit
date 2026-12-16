@@ -233,6 +233,16 @@ struct TerminalProcessTests {
     /// a shell execs its final command and would replace itself — trap and all.
     @Test("a signal this process receives is forwarded to the child")
     func aReceivedSignalReachesTheChild() async throws {
+        try await forwardOneResize()
+    }
+
+    @Test("a second run forwards a signal just as the first did")
+    func aSecondRunForwardsToo() async throws {
+        try await forwardOneResize()
+        try await forwardOneResize()
+    }
+
+    private func forwardOneResize() async throws {
         let path = try scratch("ready.out")
         FileManager.default.createFile(atPath: path.path, contents: nil)
         let handle = try FileHandle(forWritingTo: path)
