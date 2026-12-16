@@ -28,6 +28,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ShellKit", targets: ["ShellKit"]),
+        // WHY: the terminal renderer is its own product, and takes NO shikki-plugin-api dependency — plugin-api already depends on ShellKit (`ProjectAnalyzer` spawns `git`), so the reverse edge is a cycle SwiftPM refuses; the host adapts plugin-api's documents onto the renderer's own protocols.
+        .library(name: "ShellKitTerminal", targets: ["ShellKitTerminal"]),
     ],
     dependencies: [
         .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.21.0"),
@@ -38,11 +40,27 @@ let package = Package(
             dependencies: [.product(name: "CoreKit", package: "CoreKit")],
             swiftSettings: approachableConcurrency
         ),
+        .target(
+            name: "ShellKitTerminal",
+            dependencies: [
+                "ShellKit",
+                .product(name: "CoreKit", package: "CoreKit"),
+            ],
+            swiftSettings: approachableConcurrency
+        ),
         .testTarget(
             name: "ShellKitTests",
             dependencies: [
                 "ShellKit",
                 .product(name: "CoreKitTestSupport", package: "CoreKit"),
+            ],
+            swiftSettings: approachableConcurrency
+        ),
+        .testTarget(
+            name: "ShellKitTerminalTests",
+            dependencies: [
+                "ShellKitTerminal",
+                .product(name: "CoreKit", package: "CoreKit"),
             ],
             swiftSettings: approachableConcurrency
         ),

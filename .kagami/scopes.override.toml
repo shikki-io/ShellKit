@@ -182,8 +182,18 @@ description = "ShellKit — the cancellation defect (a cancelled run kills its c
 # would be inherited by children of any concurrently running suite and would
 # flake `ShellKitStop`'s graceful-stop test. Worth knowing before anyone adds a
 # test here that forwards a lethal signal.
+#
+# RENAMED `ShellKitTerminal` -> `ShellKitTerminalProcess` with the
+# `ShellKitTerminal` PRODUCT (the renderer, below). The old name was this
+# suite's by seniority, not by accuracy: the subject is `TerminalProcess`, one
+# type, and the bare name now belongs to the target that bears it. Nothing
+# outside this file referenced the old name — `.woodpecker/linux-build.yml`
+# reaches every scope through `scripts/kagami-floors.sh`, which reads this
+# registry rather than naming scopes — so the rename moves no gate. The floor
+# of 14 and the population are untouched: a rename must not be a place where a
+# floor quietly changes.
 [[scopes]]
-name = "ShellKitTerminal"
+name = "ShellKitTerminalProcess"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
@@ -192,7 +202,38 @@ test_file_patterns = ["**/ShellKitTests/TerminalProcessTests.swift"]
 # 14 = the measured count, not a floor chosen to fit.
 expected_test_min = 14
 timeout_seconds = 600
-description = "ShellKit — TerminalProcess: exit-code fidelity, `.inherited` changes nothing, a given descriptor is never an undrained pipe (200 KiB), deadline, cancellation, stop, and SIGWINCH forwarding with the previous disposition restored. Run: kagami test --scope ShellKitTerminal --strict"
+description = "ShellKit — TerminalProcess: exit-code fidelity, `.inherited` changes nothing, a given descriptor is never an undrained pipe (200 KiB), deadline, cancellation, stop, and SIGWINCH forwarding with the previous disposition restored. Run: kagami test --scope ShellKitTerminalProcess --strict"
+
+# The `ShellKitTerminal` PRODUCT — the terminal renderer extracted from
+# shikki's `ShiKit/TUI/TerminalTable.swift`. The first scope in this registry
+# whose `test_target_name` is NOT `ShellKitTests`: the renderer is its own
+# target, so its tests are their own target too, and one scope cannot span
+# both (a scope names a single test target).
+#
+# The population is six suites, and the one that earns the scope is
+# `BoxedTableParityTests`: its fixtures are output CAPTURED from the renderer
+# being replaced, so a regression in the extraction fails here rather than in
+# shikki after the swap.
+[[scopes]]
+name = "ShellKitTerminal"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTerminalTests"
+type_patterns = ["DisplayWidthTests", "BoxedTableParityTests", "TerminalTableLayoutTests", "TerminalPageTests", "TerminalThemeTests", "TerminalPagerTests"]
+test_file_patterns = [
+    "**/ShellKitTerminalTests/DisplayWidthTests.swift",
+    "**/ShellKitTerminalTests/BoxedTableParityTests.swift",
+    "**/ShellKitTerminalTests/TerminalTableLayoutTests.swift",
+    "**/ShellKitTerminalTests/TerminalPageTests.swift",
+    "**/ShellKitTerminalTests/TerminalThemeTests.swift",
+    "**/ShellKitTerminalTests/TerminalPagerTests.swift",
+]
+# 84 = the measured count at the commit that added this scope, per suite:
+# DisplayWidth 16, Theme 16, TableLayout 15, Page 14, Pager 13, BoxedTableParity 10.
+# Not an estimate, and not a floor chosen to fit a run.
+expected_test_min = 84
+timeout_seconds = 600
+description = "ShellKit — the ShellKitTerminal renderer: display width (CJK, emoji, ANSI), table fit by column priority, pagination and its envelope, the role theme with its plain fallback, the pager decision and a real paged spawn, and byte-parity with the renderer it extracts. Run: kagami test --scope ShellKitTerminal --strict"
 
 [[scopes]]
 name = "ShellKitTracked"
