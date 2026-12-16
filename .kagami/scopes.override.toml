@@ -29,7 +29,7 @@ test_target_name = "ShellKitTests"
 # enforced on Linux while looking tightened. The script now joins a multi-line
 # array and reds on a floor it cannot enforce, so the trap is disarmed at both
 # ends — but one line is still the convention every sibling here follows.
-type_patterns = ["TimedShellExecutorTests", "PipeDrainCancellationTests", "RunBlockingTests", "RunStreamingOnSpawnTests", "TimedShellExecutorStdinTests", "PipePumpEOFTests"]
+type_patterns = ["TimedShellExecutorTests", "PipeDrainCancellationTests", "RunBlockingTests", "RunStreamingOnSpawnTests", "TimedShellExecutorStdinTests", "PipePumpEOFTests", "ChildSignalDispositionTests"]
 test_file_patterns = [
     "**/ShellKitTests/TimedShellExecutorTests.swift",
     "**/ShellKitTests/PipeDrainCancellationTests.swift",
@@ -37,11 +37,12 @@ test_file_patterns = [
     "**/ShellKitTests/RunStreamingOnSpawnTests.swift",
     "**/ShellKitTests/TimedShellExecutorStdinTests.swift",
     "**/ShellKitTests/PipePumpEOFTests.swift",
+    "**/ShellKitTests/ChildSignalDispositionTests.swift",
 ]
 # 12 -> 35, raised because the POPULATION grew, never to make a run fit: the
 # old floor of 12 sat under an actual 23 (18 + 5). 35 = 18 + 5 + 5 + 3 + 3 + 1,
 # and it is the number a --strict run measures, not an estimate.
-expected_test_min = 35
+expected_test_min = 36
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor: pipe/deadlock, timeout, concurrency cap, exit codes, and the launch plan (absolute executable execs directly so DYLD_* survive)."
 
