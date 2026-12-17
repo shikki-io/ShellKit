@@ -1,28 +1,3 @@
-//
-//  DocumentationFenceRatchetTests.swift
-//  ShellKitTests
-//
-//  "Every example compiles" is a CLAIM. This is the gate that makes it a
-//  property.
-//
-//  `DocumentationSnippetTests.swift` compiles and runs every example. That by
-//  itself proves nothing about the CATALOG: the markdown holds its own copy of
-//  the code, and a copy drifts. Someone fixes a signature, updates the test
-//  because the build told them to, and leaves the article showing an argument
-//  label that no longer exists. The doc is then a lie that every gate in the
-//  repository reports as green.
-//
-//  So: every fenced `swift` block in `ShellKit.docc` must be either
-//
-//    1. VERBATIM a function body from `DocumentationSnippetTests.swift` — the
-//       code that is compiled and executed, or
-//    2. a `// Before` illustration — raw `Process()` shapes, which appear in
-//       the migration page precisely because they are what a reader stops
-//       writing. Those must NOT compile as ShellKit API; that is their point.
-//
-//  Anything else fails, and the failure names the file and the first line of
-//  the offending block.
-//
 
 import CoreKitTestSupport
 import Foundation
@@ -32,16 +7,8 @@ import Testing
 @Suite("Documentation fences — the catalog shows the code that is actually compiled")
 struct DocumentationFenceRatchetTests {
 
-    /// The catalog, found by asking the filesystem rather than by counting hops.
-    ///
-    /// A relative path is not an option: it resolves against whatever working
-    /// directory the runner happens to use, and that differs between
-    /// `swift test`, kagami and Xcode. But chaining
-    /// `deletingLastPathComponent()` to climb out of `Tests/ShellKitTests`
-    /// hardcodes this file's depth, and `hop_counted_path_resolution` is a lint
-    /// ERROR in this fleet for a good reason: move the file one directory and
-    /// the walk lands somewhere else in silence. ``TestPackagePaths`` walks up
-    /// to the real `Package.swift` marker, so the anchor survives the move.
+    /// The catalog, found by asking the filesystem, not by counting directory hops.
+    /// ``TestPackagePaths`` walks up to the real `Package.swift`, so the anchor survives moving this file.
     private static var catalogDirectory: URL {
         TestPackagePaths.sourcesRoot(ofModule: "ShellKit")
             .appending(path: "ShellKit.docc", directoryHint: .isDirectory)
@@ -63,12 +30,8 @@ struct DocumentationFenceRatchetTests {
         return found
     }
 
-    /// Non-empty lines, each stripped of leading whitespace.
-    ///
-    /// Comparing this way is deliberate: it tolerates the one difference that
-    /// is not drift — a snippet sits indented inside a function in the Swift
-    /// file and flush-left inside a fence — while still catching a changed
-    /// identifier, argument label, or line.
+    /// Non-empty lines without leading whitespace: a snippet indented in a function matches its flush-left fence,
+    /// while a changed identifier, label or line still fails.
     private static func normalise(_ source: String) -> [String] {
         source
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -106,7 +69,6 @@ struct DocumentationFenceRatchetTests {
         let totalFences = try files.reduce(0) { sum, file in
             sum + Self.swiftFences(in: try String(contentsOf: file, encoding: .utf8)).count
         }
-        // A fence count of zero would make every other assertion here vacuous.
         #expect(totalFences >= 8, "found \(totalFences) swift fences; the articles should hold at least 8")
     }
 
@@ -124,10 +86,8 @@ struct DocumentationFenceRatchetTests {
                     continue
                 }
 
-                // Case 2: the raw shape a reader is migrating AWAY from.
                 if first.hasPrefix("// Before") { continue }
 
-                // Case 1: must appear verbatim inside the compiled snippets.
                 let isCompiled = Self.contains(haystack: compiled, needle: lines)
                 #expect(
                     isCompiled,
@@ -153,9 +113,6 @@ struct DocumentationFenceRatchetTests {
 
     @Test("the ratchet would actually catch drift")
     func theRatchetCatchesDrift() {
-        // The gate above can only be trusted if a changed line really fails it.
-        // A fence that no longer matches the compiled code — one argument label
-        // altered — must not be found.
         let compiled = Self.normalise("""
             let executor = TimedShellExecutor()
             let result = try await executor.run([HostPath.echo, "hello"], timeout: 5)

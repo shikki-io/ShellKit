@@ -10,7 +10,8 @@ Every API here spawns through the same code path — the same `posix_spawn`, the
 same parallel pipe drain, the same `SIGTERM` → grace → `SIGKILL` ladder, the
 same exit detection. What differs between them is only this: **what the child
 gets for stdin, stdout and stderr, and who waits for it.** Pick on those two
-axes and the rest follows.
+axes and the rest follows. A child also starts with default signal handling, and
+a stop reaches its whole process group.
 
 If you are about to write `Process()`, the question is which of six shapes you
 want, and <doc:ChoosingAProcessAPI> answers it in a table. If you are replacing
@@ -62,6 +63,14 @@ with a delay on it.
 
 - ``TrackedShellExecutor``
 - ``ProcessTracking``
+
+### Keeping a ledger
+
+- ``ProcessLedger``
+- ``FileProcessLedger``
+- ``ProcessLedgerEntry``
+- ``ProcessOwner``
+- ``ProcessEndReason``
 
 ### Talking to a child
 

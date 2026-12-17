@@ -8,7 +8,9 @@ wrong turn each is mistaken for.
 The six run shapes differ on two axes only: **what the child gets for stdin,
 stdout and stderr**, and **who waits for it**. Everything else — the spawn,
 the parallel drain, the `SIGTERM` → grace → `SIGKILL` ladder, exit detection —
-is one shared core.
+is one shared core. So is the state a child starts in: default signal
+dispositions and an empty signal mask, whichever shape spawned it. A parent that
+ignores `SIGTERM` does not pass that on, so the child's own `trap` still fires.
 
 Read the table on those two columns first. The last column is the mistake each
 one is actually confused for in practice, which is usually more useful than the
@@ -97,8 +99,6 @@ exists for the places where there is no `await` to be had.
 
 <!-- snippet: synchronousBridge — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
-// No `await` to be had here: a synchronous `main`, a `deinit`, an
-// AppKit action. `runBlocking` parks THIS thread until the child exits.
 let result = try TimedShellExecutor.runBlocking([HostPath.echo, "ready"], timeout: 5)
 return result.exitCode
 ```
@@ -118,8 +118,6 @@ mandatory limit and lost the drain and the stop ladder with it.
 <!-- snippet: noDeadline — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
 let executor = TimedShellExecutor()
-// `.unbounded` removes the deadline and NOTHING else: the drain still
-// runs in parallel, and cancelling the task still stops the child.
 let result = try await executor.run([HostPath.sleep, "0.2"], deadline: .unbounded)
 return result.exitCode
 ```
@@ -145,16 +143,10 @@ let result = try await executor.runStreaming(
     deadline: .unbounded,
     stop: stop,
     onStdout: { _ in
-        // The header is all this caller wanted. `stop()` is
-        // non-blocking by contract, so calling it from the sink is
-        // safe — it presses the button and returns.
         stop.stop()
     }
 )
 
-// `isRequested` is set synchronously by `stop()`. `outcome` is NOT:
-// the SIGTERM/SIGKILL ladder runs in a detached task, so it may still
-// be nil here. Read it for logging, never to branch on right away.
 return (result.stdoutString, stop.isRequested)
 ```
 
@@ -176,7 +168,6 @@ let daemon = try DetachedProcess(
     output: .file(logFile)
 )
 let pid = daemon.processIdentifier
-// Nothing waits for it. Returning from this scope does not reap it.
 return (pid, daemon.terminate())
 ```
 
@@ -210,8 +201,6 @@ on its third message still tells you why.
 
 <!-- snippet: childOwnsTheTerminal — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
-// fd 0, 1 and 2 are THIS process's. The child draws on the operator's
-// screen and reads their keys; nothing is captured.
 let result = try await TerminalProcess.run([HostPath.sh, "-c", "exit 3"])
 return result.exitCode
 ```
@@ -236,8 +225,6 @@ cannot be forwarded either.
 
 <!-- snippet: trackingChildren — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
-// Your ledger: a supervisor, a health check, anything that must know
-// which children are alive.
 actor Ledger: ProcessTracking {
     private(set) var events: [String] = []
     func register(pid: Int32) { events.append("register \(pid)") }
@@ -255,6 +242,50 @@ executor is already injected. It tells your ``ProcessTracking`` the pid once the
 child has launched, and releases it once after the child exits, times out or
 fails. A child that never launched is never registered. A `nil` stdin gives the
 child `/dev/null`, as everywhere else.
+
+## A child you keep on a persistent ledger
+
+<!-- snippet: keepingALedger — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+struct Forget: ProcessTracking {
+    func register(pid: Int32) {}
+    func unregister(pid: Int32) {}
+}
+
+let ledger = FileProcessLedger(directory: directory)
+let executor = TrackedShellExecutor(
+    tracker: Forget(),
+    ledger: ledger,
+    owner: ProcessOwner(lane: "build", spec: "docs"),
+    verb: "greet",
+    intent: "say hello"
+)
+_ = try await executor.run([HostPath.echo, "hello"], cwd: nil, env: nil, timeout: 5, stdin: nil)
+
+return try ledger.entries().first
+```
+
+``ProcessTracking`` knows which children are alive while your process runs. A
+``ProcessLedger`` is the record that outlives it: ``FileProcessLedger`` writes one
+JSON file per child into a directory you supply, so a supervisor that was itself
+killed can read what was running. ``TrackedShellExecutor`` writes the entry when
+the child launches and closes it when the child ends. A ledger that fails to
+write never fails the command; the error goes to `onLedgerFailure`.
+
+A ``ProcessLedgerEntry`` carries the pid, the process group, the process start
+time, the verb and the command, the working directory, who asked
+(``ProcessOwner``: lane, session, flow, spec and wave), the deadline and the
+free-text intent. Closing it adds the end time, the exit status when there was
+one, and a ``ProcessEndReason``: `exited`, `timedOut`, `cancelled` or `failed`.
+
+Every child leads a process group of its own, so an entry's `pgid` is its `pid`,
+including for a child that exits before anyone reads its group: the entry never
+records `-1`. A stop signals that whole group, grandchildren included.
+``ProcessGroupStopper`` stops the group an entry names, and
+``ProcessIdentity/verdict(for:)`` first checks the entry's start time against the
+live process, so a pid the system has reused is read as gone and never signalled.
+``FileProcessLedger/unreadableEntries()`` lists the files that exist but cannot be
+decoded, so a damaged record is reported and not skipped.
 
 ## Where to go next
 
@@ -274,6 +305,16 @@ child `/dev/null`, as everywhere else.
 
 - ``TrackedShellExecutor``
 - ``ProcessTracking``
+
+### Keeping a ledger
+
+- ``ProcessLedger``
+- ``FileProcessLedger``
+- ``ProcessLedgerEntry``
+- ``ProcessOwner``
+- ``ProcessEndReason``
+- ``ProcessIdentity``
+- ``ProcessGroupStopper``
 
 ### The options
 

@@ -1,6 +1,6 @@
 # From Process() to ShellKit
 
-The raw shapes, the wrapper each becomes, and the four bugs you stop writing.
+The raw shapes, the wrapper each becomes, and the five bugs you stop writing.
 
 ## Overview
 
@@ -14,8 +14,9 @@ later.
 
 What you gain in every case: pipes drained **in parallel** with the wait,
 `SIGTERM` → grace → `SIGKILL` instead of a bare `terminate()`, exit detection
-that does not race, a deadline you can choose, and cancellation that reaches
-the child.
+that does not race, a deadline you can choose, cancellation that reaches
+the child, a stop that reaches its whole process group, and a child that starts
+with default signal handling.
 
 ## Capture a command's output
 
@@ -98,7 +99,6 @@ let daemon = try DetachedProcess(
     output: .file(logFile)
 )
 let pid = daemon.processIdentifier
-// Nothing waits for it. Returning from this scope does not reap it.
 return (pid, daemon.terminate())
 ```
 
@@ -147,8 +147,6 @@ process.waitUntilExit()
 
 <!-- snippet: childOwnsTheTerminal — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
-// fd 0, 1 and 2 are THIS process's. The child draws on the operator's
-// screen and reads their keys; nothing is captured.
 let result = try await TerminalProcess.run([HostPath.sh, "-c", "exit 3"])
 return result.exitCode
 ```
@@ -172,8 +170,6 @@ let code = process.terminationStatus
 
 <!-- snippet: synchronousBridge — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
-// No `await` to be had here: a synchronous `main`, a `deinit`, an
-// AppKit action. `runBlocking` parks THIS thread until the child exits.
 let result = try TimedShellExecutor.runBlocking([HostPath.echo, "ready"], timeout: 5)
 return result.exitCode
 ```
@@ -234,8 +230,6 @@ process.executableURL = URL(fileURLWithPath: "/bin/sh")
 
 <!-- snippet: findingTheExecutable — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
 ```swift
-// `HostPath` is the typed table; an already-absolute `args[0]` is
-// exec'd directly, so nothing has to guess where `sh` lives.
 let args = [HostPath.sh, "-c", "echo hello"]
 let result = try await TimedShellExecutor().run(args, timeout: 5)
 return result.stdoutString
@@ -246,6 +240,32 @@ composes a platform-correct absolute path from components. An `args[0]` that is
 already absolute is exec'd directly; a bare name goes through
 ``ExecutableResolver``, which follows the platform's own lookup — including
 `PATHEXT` on Windows via ``PlatformPaths``.
+
+## A signal state the child can rely on
+
+```swift
+// Before
+let process = Process()
+process.executableURL = URL(fileURLWithPath: "/bin/sh")
+process.arguments = ["-c", "trap 'echo trapped' TERM; kill -TERM $$"]
+try process.run()
+```
+
+<!-- snippet: trappingASignal — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->
+```swift
+let script = "trap 'echo trapped' TERM; kill -TERM $$; echo after"
+let result = try await TimedShellExecutor().run([HostPath.sh, "-c", script], timeout: 5)
+return result.stdoutString
+```
+
+**The bug this shape has.** On Linux, Foundation's `Process` spawns with
+`POSIX_SPAWN_SETPGROUP` and nothing else: no signal-default set and no signal
+mask. A parent that ignores `SIGTERM`, or has blocked it, hands that state to
+every child, and a shell cannot `trap` a signal that was ignored when it
+started, so the handler above never runs. It works on macOS, where the spawn
+resets the state, and fails on a Linux agent whose supervisor ignores `SIGTERM`.
+Every ShellKit shape resets each ignored signal to its default and clears the
+mask around the spawn, so the same script traps on both.
 
 ## Where to go next
 

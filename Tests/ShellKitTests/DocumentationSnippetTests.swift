@@ -1,26 +1,3 @@
-//
-//  DocumentationSnippetTests.swift
-//  ShellKitTests
-//
-//  THE SNIPPETS IN `ShellKit.docc` ARE THESE SNIPPETS.
-//
-//  A documentation example that does not compile is a lie, and one that
-//  compiled when it was written is a lie with a delay on it. So every fenced
-//  `swift` block in the catalog is pasted from a function in this file, and
-//  `DocumentationFencesMatchTheCompiledSnippetsTests` fails the build if the
-//  two ever drift apart.
-//
-//  That ratchet is the reason the bodies below are written the way a CONSUMER
-//  would write them rather than the way a test would: no `#expect` inside a
-//  snippet function, no test-only helper, nothing a reader would have to
-//  mentally delete. Each snippet is the code the doc shows, and the `@Test`
-//  that calls it adds the assertions.
-//
-//  Why not DocC `@Snippet`: the `Snippets/` directory is built by
-//  swift-docc-plugin, and this package deliberately has one dependency
-//  (CoreKit). See the PR body — the fence ratchet buys the same guarantee
-//  without a second dependency in every consumer's resolution.
-//
 
 import CoreKit
 import CoreKitTestSupport
@@ -37,8 +14,6 @@ enum DocSnippet {
     // MARK: TrackedShellExecutor — keep a ledger of live children
 
     static func trackingChildren() async throws -> [String] {
-        // Your ledger: a supervisor, a health check, anything that must know
-        // which children are alive.
         actor Ledger: ProcessTracking {
             private(set) var events: [String] = []
             func register(pid: Int32) { events.append("register \(pid)") }
@@ -49,6 +24,35 @@ enum DocSnippet {
         let executor = TrackedShellExecutor(tracker: ledger)
         _ = try await executor.run([HostPath.echo, "hello"], cwd: nil, env: nil, timeout: 5, stdin: nil)
         return await ledger.events
+    }
+
+    // MARK: TrackedShellExecutor — keep a persistent ledger
+
+    static func keepingALedger(directory: URL) async throws -> ProcessLedgerEntry? {
+        struct Forget: ProcessTracking {
+            func register(pid: Int32) {}
+            func unregister(pid: Int32) {}
+        }
+
+        let ledger = FileProcessLedger(directory: directory)
+        let executor = TrackedShellExecutor(
+            tracker: Forget(),
+            ledger: ledger,
+            owner: ProcessOwner(lane: "build", spec: "docs"),
+            verb: "greet",
+            intent: "say hello"
+        )
+        _ = try await executor.run([HostPath.echo, "hello"], cwd: nil, env: nil, timeout: 5, stdin: nil)
+
+        return try ledger.entries().first
+    }
+
+    // MARK: TimedShellExecutor.run — a child that can trap a signal
+
+    static func trappingASignal() async throws -> String {
+        let script = "trap 'echo trapped' TERM; kill -TERM $$; echo after"
+        let result = try await TimedShellExecutor().run([HostPath.sh, "-c", script], timeout: 5)
+        return result.stdoutString
     }
 
     // MARK: TimedShellExecutor.run — capture a command's output
@@ -82,8 +86,6 @@ enum DocSnippet {
     // MARK: runBlocking — the synchronous bridge
 
     static func synchronousBridge() throws -> Int32 {
-        // No `await` to be had here: a synchronous `main`, a `deinit`, an
-        // AppKit action. `runBlocking` parks THIS thread until the child exits.
         let result = try TimedShellExecutor.runBlocking([HostPath.echo, "ready"], timeout: 5)
         return result.exitCode
     }
@@ -92,8 +94,6 @@ enum DocSnippet {
 
     static func noDeadline() async throws -> Int32 {
         let executor = TimedShellExecutor()
-        // `.unbounded` removes the deadline and NOTHING else: the drain still
-        // runs in parallel, and cancelling the task still stops the child.
         let result = try await executor.run([HostPath.sleep, "0.2"], deadline: .unbounded)
         return result.exitCode
     }
@@ -109,16 +109,10 @@ enum DocSnippet {
             deadline: .unbounded,
             stop: stop,
             onStdout: { _ in
-                // The header is all this caller wanted. `stop()` is
-                // non-blocking by contract, so calling it from the sink is
-                // safe — it presses the button and returns.
                 stop.stop()
             }
         )
 
-        // `isRequested` is set synchronously by `stop()`. `outcome` is NOT:
-        // the SIGTERM/SIGKILL ladder runs in a detached task, so it may still
-        // be nil here. Read it for logging, never to branch on right away.
         return (result.stdoutString, stop.isRequested)
     }
 
@@ -130,7 +124,6 @@ enum DocSnippet {
             output: .file(logFile)
         )
         let pid = daemon.processIdentifier
-        // Nothing waits for it. Returning from this scope does not reap it.
         return (pid, daemon.terminate())
     }
 
@@ -147,8 +140,6 @@ enum DocSnippet {
     // MARK: HostPath — a platform-correct absolute path
 
     static func findingTheExecutable() async throws -> String {
-        // `HostPath` is the typed table; an already-absolute `args[0]` is
-        // exec'd directly, so nothing has to guess where `sh` lives.
         let args = [HostPath.sh, "-c", "echo hello"]
         let result = try await TimedShellExecutor().run(args, timeout: 5)
         return result.stdoutString
@@ -157,8 +148,6 @@ enum DocSnippet {
     // MARK: TerminalProcess — a child that owns the terminal
 
     static func childOwnsTheTerminal() async throws -> Int32 {
-        // fd 0, 1 and 2 are THIS process's. The child draws on the operator's
-        // screen and reads their keys; nothing is captured.
         let result = try await TerminalProcess.run([HostPath.sh, "-c", "exit 3"])
         return result.exitCode
     }
@@ -178,6 +167,22 @@ struct DocumentationSnippetTests {
         #expect(events == ["register \(pid)", "unregister \(pid)"])
     }
 
+    @Test("a ledger entry records the verb, ends as exited, and the child leads its own group")
+    func keepingALedgerWorks() async throws {
+        let dir = try scratchSpace.makeScratchDir(scope: "DocumentationSnippetTests")
+        defer { try? scratchSpace.removeScratchDir(dir) }
+        let entry = try #require(try await DocSnippet.keepingALedger(directory: dir))
+        #expect(entry.verb == "greet")
+        #expect(entry.endReason == .exited)
+        #expect(entry.pgid == entry.pid)
+    }
+
+    @Test("a child can trap TERM, so it was not handed a signal state that ignores it")
+    func trappingASignalWorks() async throws {
+        let out = try await DocSnippet.trappingASignal()
+        #expect(out == "trapped\nafter\n")
+    }
+
     @Test("capturing a command's output returns its stdout")
     func capturingOutputWorks() async throws {
         let stdout = try await DocSnippet.capturingOutput()
@@ -191,9 +196,6 @@ struct DocumentationSnippetTests {
         #expect((pid ?? 0) > 0)
     }
 
-    // NOT async, deliberately: `runBlocking` parks the calling thread, and the
-    // doc says so. Parking a cooperative-pool thread is the misuse the article
-    // warns about, so the example may not be demonstrated from one.
     @Test("the synchronous bridge returns the child's exit code without an await")
     func synchronousBridgeWorks() throws {
         #expect(try DocSnippet.synchronousBridge() == 0)
@@ -208,10 +210,8 @@ struct DocumentationSnippetTests {
     func stoppingEarlyWorks() async throws {
         let started = Date()
         let (captured, stopped) = try await DocSnippet.stoppingEarly()
-        // The proof is the clock: `sleep 30` did not run its course.
         #expect(Date().timeIntervalSince(started) < 20)
         #expect(stopped)
-        // The bytes produced before the stop are still returned.
         #expect(captured.trimmingCharacters(in: .whitespacesAndNewlines) == "header")
     }
 
@@ -219,7 +219,7 @@ struct DocumentationSnippetTests {
     func detachedDaemonWorks() throws {
         let dir = try scratchSpace.makeScratchDir(scope: "DocumentationSnippetTests")
         defer { try? scratchSpace.removeScratchDir(dir) }
-        let logFile = dir.appendingPathComponent("daemon.log")
+        let logFile = dir.appending(path: "daemon.log")
         let (pid, outcome) = try DocSnippet.detachedDaemon(logFile: logFile)
         #expect(pid > 0)
         #expect(outcome == .graceful || outcome == .hardTerminated || outcome == .alreadyExited)

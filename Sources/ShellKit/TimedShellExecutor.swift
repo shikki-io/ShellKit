@@ -45,8 +45,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// have had to be kept in step by hand.
     ///
     /// To receive live output as chunks arrive, call
-    /// ``ShellExecutorProtocol/runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)``
-    /// directly, or use the convenience
+    /// ``ShellExecutorProtocol/runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` directly, or use the convenience
     /// overload ``run(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` on this
     /// concrete type. The full output is still returned in `ShellCommandResult`
     /// so the caller can stream live AND inspect the buffer after exit.
@@ -77,9 +76,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     ///
     ///   This overload exists only on `TimedShellExecutor`, not on
     ///   `ShellExecutorProtocol`. Callers holding a protocol reference call
-    ///   ``ShellExecutorProtocol/runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)``
-    ///   directly; calling ``ShellExecutorProtocol/run(_:cwd:env:timeout:stdin:)`` through the
-    ///   protocol always buffers (sinks are nil). This is correct for test doubles, which have
+    ///   ``ShellExecutorProtocol/runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` directly; calling
+    ///   ``ShellExecutorProtocol/run(_:cwd:env:timeout:stdin:)`` through the protocol always buffers (sinks are nil). Correct for test doubles, which have
     ///   no live output to emit.
     public func run(
         _ args: [String],
@@ -115,16 +113,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// a caller can stream AND keep the buffer.
     ///
     /// - Parameters:
-    ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes
-    ///     through ``ExecutableResolver``.
-    ///   - cwd: working directory; `nil` inherits the caller's.
-    ///   - env: extra variables merged OVER the parent's environment, never
-    ///     assigned in place of it.
-    ///   - timeout: wall-clock limit in seconds. For a run with no limit at
-    ///     all, use the ``ShellDeadline``-taking overload with
-    ///     ``ShellDeadline/unbounded``.
-    ///   - stdin: data to write to the child, then close. `nil` is
-    ///     `/dev/null` — never the caller's terminal.
+    ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes through ``ExecutableResolver``.
+    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
     ///   - onStdout: called on a dispatch source thread per chunk. Must be
     ///     cheap and non-blocking: a slow sink stalls the drain, which is what
     ///     re-introduces the pipe-deadlock class. Buffer and hand off.
@@ -184,13 +174,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// ship together. See `RunCancellationTests`.
     ///
     /// - Parameters:
-    ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes
-    ///     through ``ExecutableResolver``.
-    ///   - cwd: working directory; `nil` inherits the caller's.
-    ///   - env: extra variables merged OVER the parent's environment, never
-    ///     assigned in place of it.
-    ///   - stdin: data to write to the child, then close. `nil` is
-    ///     `/dev/null` — never the caller's terminal.
+    ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes through ``ExecutableResolver``.
+    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
     ///   - deadline: ``ShellDeadline/after(_:)`` for a real limit,
     ///     ``ShellDeadline/unbounded`` for a run that ends when the work does.
     ///     `unbounded` removes the deadline and nothing else — the drain, the
