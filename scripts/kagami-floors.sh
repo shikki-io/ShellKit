@@ -84,11 +84,36 @@ while IFS=$'\t' read -r NAME FLOOR PATS; do
   OUT="$(swift test --filter "$PATS" 2>&1)"
   RC=$?
 
-  # Both runners, because this package uses both: XCTest prints "Executed N
-  # tests" (twice — per-suite and total — so take the LAST) and swift-testing
-  # prints "Test run with N test(s)".
-  XC="$(printf '%s\n' "$OUT" | sed -n 's/.*Executed \([0-9]\{1,\}\) test.*/\1/p' | tail -1)"
-  ST="$(printf '%s\n' "$OUT" | sed -n 's/.*Test run with \([0-9]\{1,\}\) test.*/\1/p' | tail -1)"
+  # Both runners, because this package uses both: XCTest ends each TEST TARGET
+  # with a `Test Suite <Selected tests>` header followed by `Executed N tests`,
+  # and swift-testing prints `Test run with N test(s)` per target.
+  #
+  # SUMMED PER TARGET, never `tail -1`. One `swift test --filter` run covers
+  # EVERY test target in the package, so the last summary belongs to whichever
+  # target sorted last — not to the one holding the scope. The rule this
+  # replaces took that last line, and it was correct only while the package had
+  # a single test target: adding `ShellKitTerminalTests` made every
+  # ShellKitTests scope read the new target s 0 and report RED at a floor it
+  # was in fact meeting. The same trap as the multi-line `type_patterns` above
+  # — a gate that looks stricter while measuring less.
+  #
+  # Only the per-target total is counted, never the inner per-suite `Executed`
+  # lines, which would multiply-count the same tests.
+  XC="$(printf '%s\n' "$OUT" | awk '
+    /Test Suite .Selected tests./ {
+      if ((getline nxt) <= 0) { exit }
+      if (match(nxt, /Executed [0-9]+ test/)) {
+        n = substr(nxt, RSTART + 9); sub(/ test.*/, "", n); total += n
+      }
+    }
+    END { print total + 0 }
+  ')"
+  ST="$(printf '%s\n' "$OUT" | awk '
+    match($0, /Test run with [0-9]+ test/) {
+      n = substr($0, RSTART + 14); sub(/ test.*/, "", n); total += n
+    }
+    END { print total + 0 }
+  ')"
   RAN=$(( ${XC:-0} + ${ST:-0} ))
 
   if [ "$RC" -ne 0 ]; then

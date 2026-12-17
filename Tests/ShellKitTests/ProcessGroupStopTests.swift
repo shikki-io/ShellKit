@@ -7,7 +7,7 @@ import Testing
 struct ProcessGroupStopTests {
 
     private static let stubbornGrandchild =
-        "(trap '' TERM; exec \(HostPath.sleep) 60) & echo $!; wait"
+        "\(HostPath.sh) -c 'trap \"\" TERM; echo $$; exec \(HostPath.sleep) 60' & wait"
 
     private static func isAlive(_ pid: Int32) -> Bool {
         kill(pid, 0) == 0

@@ -239,20 +239,11 @@ public final class InteractiveProcess: Sendable {
         }
         #endif
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executablePath)
-        proc.arguments = arguments
+        let proc = makeChildProcess(
+            ChildSpec(args: [executablePath] + arguments, cwd: currentDirectory, env: environment))
         proc.standardInput = stdinPipe
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
-        if !environment.isEmpty {
-            var merged = ProcessInfo.processInfo.environment
-            for (k, v) in environment { merged[k] = v }
-            proc.environment = merged
-        }
-        if let currentDirectory {
-            proc.currentDirectoryURL = URL(fileURLWithPath: currentDirectory)
-        }
 
         process = proc
         stdinWriter = stdinPipe.fileHandleForWriting
@@ -267,7 +258,7 @@ public final class InteractiveProcess: Sendable {
         stderrPump.start()
 
         do {
-            try withEmptySignalMask { try proc.run() }
+            try withCleanChildSignals { try proc.run() }
             launchedBox.withLock { $0 = true }
         } catch {
             stderrPump.stop(waiting: true)

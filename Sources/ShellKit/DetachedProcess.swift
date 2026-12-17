@@ -64,23 +64,18 @@ public final class DetachedProcess: Sendable {
         let executable = try Self.resolveExecutable(args)
         let sink = try Self.openSink(output, args: args)
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = Array(args.dropFirst())
+        let proc = makeChildProcess(
+            ChildSpec(args: [executable] + args.dropFirst(), cwd: currentDirectory, env: environment))
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = sink
         proc.standardError = sink
-        proc.environment = Self.mergedEnvironment(environment)
-        if let currentDirectory {
-            proc.currentDirectoryURL = URL(fileURLWithPath: currentDirectory, isDirectory: true)
-        }
         process = proc
 
         defer {
             if case .file = output { try? sink.close() }
         }
         do {
-            try withEmptySignalMask { try proc.run() }
+            try withCleanChildSignals { try proc.run() }
         } catch {
             throw ShellError.launchFailed(args: args, underlying: "\(error)")
         }
@@ -122,15 +117,6 @@ public final class DetachedProcess: Sendable {
             handle.seekToEndOfFile()
             return handle
         }
-    }
-
-    /// Extra variables merged over the parent's environment, or nil to inherit
-    /// it unchanged (a non-nil `environment` on `Process` replaces it wholly).
-    private static func mergedEnvironment(_ extra: [String: String]) -> [String: String]? {
-        guard !extra.isEmpty else { return nil }
-        var merged = ProcessInfo.processInfo.environment
-        for (key, value) in extra { merged[key] = value }
-        return merged
     }
 
     /// The child's exit code, awaited without blocking a cooperative thread.

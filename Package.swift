@@ -28,9 +28,10 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ShellKit", targets: ["ShellKit"]),
+        .library(name: "ShellKitTerminal", targets: ["ShellKitTerminal"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.18.0"),
+        .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.21.0"),
     ],
     targets: [
         .target(
@@ -38,11 +39,27 @@ let package = Package(
             dependencies: [.product(name: "CoreKit", package: "CoreKit")],
             swiftSettings: approachableConcurrency
         ),
+        .target(
+            name: "ShellKitTerminal",
+            dependencies: [
+                "ShellKit",
+                .product(name: "CoreKit", package: "CoreKit"),
+            ],
+            swiftSettings: approachableConcurrency
+        ),
         .testTarget(
             name: "ShellKitTests",
             dependencies: [
                 "ShellKit",
                 .product(name: "CoreKitTestSupport", package: "CoreKit"),
+            ],
+            swiftSettings: approachableConcurrency
+        ),
+        .testTarget(
+            name: "ShellKitTerminalTests",
+            dependencies: [
+                "ShellKitTerminal",
+                .product(name: "CoreKit", package: "CoreKit"),
             ],
             swiftSettings: approachableConcurrency
         ),
