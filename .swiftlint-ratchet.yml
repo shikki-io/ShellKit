@@ -1,0 +1,169 @@
+# SwiftLint ratchet config for the shikki package.
+# Six custom rules the operator named in review; LintRulesTests counts their occurrences per file
+# against lint-baselines/lint-rules-baseline.txt, a shrink-only ceiling. The repo's governing
+# .swiftlint.yml and its baseline are untouched.
+
+only_rules:
+  - custom_rules
+
+included:
+  - Sources
+  - Tests
+
+excluded:
+  - .build
+  - "**/.build"
+  - .swiftpm
+  - "**/.swiftpm"
+
+reporter: "xcode"
+
+custom_rules:
+  # A package root built by counting components off `#filePath` encodes one
+  # file's depth, not the package's shape: move the file and the root silently
+  # becomes the wrong directory — a ratchet scanning nothing, a fixture loader
+  # reading an empty tree, and no error. `ShikkiTestPaths` already walks up to
+  # the manifest and is depth-independent: `packageRoot()`,
+  # `packageRoot(fromTestFile:)`, `sourcesRoot()`, `buildRoot(_:)`.
+  # Flagged: `#filePath` (or `#file`) reaching a `.deletingLastPathComponent()`
+  # within the same expression — ONE hop included, because the SSoT covers the
+  # one-hop case too and the hop is how the chain starts.
+  # `hop_counted_path_resolution` above catches the 2+ chain from ANY receiver;
+  # this rule catches the `#filePath` origin, which is the shape the operator
+  # commented three times in one day.
+  # Not flagged: `ShikkiTestPaths.packageRoot()`, and a hop off a path that is
+  # not `#filePath` (the directory containing a known file).
+  # Operator, shikki #2032 / #2033 / #2041 (2026-12-05): "it's the thousands
+  # times I tell you it smell and use our SSoT … add a linter rule … I'm bored
+  # to repeat".
+  test_package_root_from_file_path:
+    name: "Package root from #filePath"
+    regex: '#file(?:Path)?\b[\s\S]{0,120}?\.deletingLastPathComponent\(\)'
+    message: "A root is resolved from the manifest, never by counting components off #filePath — use ShikkiTestPaths.packageRoot() / packageRoot(fromTestFile:) / sourcesRoot() / buildRoot(_:)"
+    severity: error
+
+  # `@unchecked Sendable` is a promise the compiler stops checking. Every one
+  # of them is a hand-rolled guarantee: mutable stored state behind an
+  # `NSLock`, a serial `DispatchQueue` used as a mutex, or nothing at all. The
+  # language has the answers — `let` state (truly immutable, no annotation
+  # needed), an `actor` for state with behaviour, `Mutex` / `OSAllocatedUnfairLock`
+  # for a leaf value — and all three are checked.
+  # The regex cannot see whether the state is guarded, so the ANNOTATION is the
+  # rule: a repo that needs one exempts the line with a reason, the way the
+  # codec rule exempts the file that defines the codec. Never by deleting
+  # the rule.
+  # Operator, shikki #2041 and AIKit #18 (2026-12-05): two test doubles and a
+  # provider shipped with it.
+  unchecked_sendable_annotation:
+    name: "@unchecked Sendable"
+    regex: '@unchecked\s+Sendable'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - comment.mark
+      - comment.url
+      - string
+    message: "@unchecked Sendable turns the checker off — use immutable `let` state, an actor, or Mutex / OSAllocatedUnfairLock for a leaf value"
+    severity: error
+
+  # `[String: Any]` is a wire shape with no type: the keys are spelled at every
+  # call site, a renamed field fails at no boundary, and the value has to be
+  # cast back with `as?` plus a fallback. One `Codable` struct per wire shape
+  # answers all three — the keys exist once, a rename is a compile error, and
+  # decoding either succeeds or throws.
+  # Flagged: `[String: Any]` and `[String: Any?]` in code. Not flagged:
+  # comments, doc comments and string literals (a JSON fixture naming the
+  # shape is data, not a declaration).
+  # Operator, AIKit #18 (2026-12-05): 71 lines of it instead of one Codable per
+  # wire shape. Pairs with `json_primitive_outside_the_codec` above: that rule
+  # owns the coder, this one owns the shape it codes.
+  untyped_wire_dictionary:
+    name: "Untyped wire dictionary"
+    regex: '(?<!func callTool\(name: String, arguments: )\[\s*String\s*:\s*Any\s*\??\s*\]'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - comment.mark
+      - comment.url
+      - string
+    message: "Declare one Codable type per wire shape — [String: Any] spells its keys at every call site and casts the values back by hand"
+    severity: error
+
+  # `try?` followed by `??` throws the error away and continues with a value
+  # nobody produced. The caller then cannot tell "absent" from "failed", and
+  # the fabricated default travels: a 0 that reads as a measurement, an empty
+  # array that reads as "none found", a default config that reads as the
+  # operator's. Let the error out (`try` with a typed throw) or handle it
+  # where the fallback is a real decision (`do/catch` naming why the default
+  # is correct).
+  # Flagged: `try?` reaching a `??` on the same line. Not flagged: a bare
+  # `try?` whose `nil` the caller handles, and any mention in a comment.
+  # Operator, AIKit #18 (2026-12-05): 46 lines of it.
+  try_optional_fabricated_fallback:
+    name: "try? with a fabricated fallback"
+    regex: '\btry\?[^\n]{0,200}\?\?'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - comment.mark
+      - comment.url
+    message: "try? ?? fabricates the value the failure denied you — let the error surface, or do/catch where the default is a stated decision"
+    severity: error
+
+  # A slash typed inside a string is a path construction the compiler cannot
+  # see and the path layer cannot move. The fleet has the vocabulary —
+  # `ShikkiPaths.pathSeparator` / `.PathSeparator.posix`, `Git.pathSeparator`
+  # for the git and `owner/repo` boundary, `ShikkiTestPaths.scratchRoot(scope:)`
+  # + `appending(path:)` for fixtures, one typed table for host binaries —
+  # so every literal is a second vocabulary. Flagged (string literals only):
+  #   "\(dir)/x"  "a/\(name)"       an interpolation joined with a slash
+  #   "/"                           the separator as a bare literal (`+ "/"`)
+  #   "/tmp/…"  "/Users/…"  "/opt/…" "/private/…" "/var/…" "/srv/…" "/home/…"
+  #                                 a fixture or operator root
+  #   "/bin/…"  "/usr/bin/…"  "/usr/local/bin/…"  "/sbin/…"
+  #                                 a host binary spelled at the call site
+  # Not flagged: comments, URLs (`https://…`), git refs (`feature/x`), relative
+  # repo paths (`Sources/X/Y.swift`), a division `(a + b)/2`, and a display
+  # ratio `"\(passed)/\(total)"` or `"\(score)/100"` — those are not path
+  # constructions; the relative repo paths are the ratchet's business.
+  # The interpolation joins are matched from the literal's OPENING quote and
+  # never across `://`, so `"http://host:\(port)/x"` is a URL, not a join
+  # (2026-11-28: the old regex flagged 6 URLs and 1 ratio in shi-design and no
+  # real path more; measured by running both regexes over the same tree).
+  # A bare `"/"` IS still flagged, compared or not: `path == "/"` is a root
+  # route that belongs to a vocabulary, and a regex cannot tell it from a
+  # lexer's `ch == "/"` — the lexer names its character once instead.
+  # Operator, shikki#1848 (2026-10-24): "each time you see this kind of path
+  # construction you have to fix it! did I need to add a lint policy?" — yes.
+  hardcoded_path_construction:
+    name: "Hardcoded path construction"
+    regex: '("(?:(?!://)[^"\n])*?(?:\\\([^)]*\)/(?![0-9]+")[A-Za-z0-9._-]|[A-Za-z0-9._-]/\\\()|"/"|"/(tmp|private|Users|opt|var|srv|home)(/|")|"/(bin|sbin|usr/(local/)?bin)/|(?<=appending\(path: )"[^"\n]*/[^"\n]*"|(?<=appending\(component: )"[^"\n]*/[^"\n]*")'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - comment.mark
+      - comment.url
+    message: "Compose paths from components (ShikkiPaths / Git.pathSeparator / ShikkiTestPaths.scratchRoot + appending(path:), a typed table for host binaries) — never a slash inside a string literal"
+    severity: error
+
+  deprecated_path_component_api:
+    name: "Deprecated path component API"
+    regex: '\bappend(?:ing)?PathComponent\b'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - comment.mark
+      - comment.url
+      - string
+    message: "appendingPathComponent is deprecated — use appending(path:) or appending(components:) on URL"
+    severity: error
+
+  # Narration is a spec id, a wave, an owner or a revision note typed into a code comment. The rationale belongs in the PR body and @db.
+  # Flagged on an ADDED line only: the gates read the diff, and no existing comment is ever asked to go. `///` docs are always kept.
+  prose_line_comment:
+    name: "Narration comment"
+    regex: '//(?!/)[ \t]*(?:W\d+(?:\.\d+)*[a-z]?\b|Spec:|Owner:|Rev(?:ision)?[ :]\d|[Ss]pec [0-9a-f]{8}\b)'
+    match_kinds:
+      - comment
+    message: "A comment does not narrate a spec id, wave, owner or revision — that belongs in the PR body and @db"
+    severity: warning

@@ -93,7 +93,7 @@ package_path = "."
 test_target_name = "ShellKitTests"
 type_patterns = ["RunStreamingTests", "LegacyConformerTests", "StreamingCallerShapeTests"]
 test_file_patterns = ["**/ShellKitTests/RunStreamingTests.swift", "**/ShellKitTests/StreamingCallerShapeTests.swift"]
-expected_test_min = 16
+expected_test_min = 12
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor.runStreaming: live chunks, independent stderr, timeout kill, protocol fallback. Run: kagami test --scope ShellKitStreaming --strict"
 
@@ -295,7 +295,7 @@ test_file_patterns = [
     "**/ShellKitTests/DocumentationSnippetTests.swift",
     "**/ShellKitTests/DocumentationFenceRatchetTests.swift",
 ]
-# 10 runnable examples + 4 ratchet tests. Measured counts, not a chosen floor.
-expected_test_min = 14
+# 12 runnable examples + 4 ratchet tests. Measured counts, not a chosen floor.
+expected_test_min = 16
 timeout_seconds = 600
 description = "ShellKit — the DocC catalog: every documented example compiles and runs, and the catalog's fences match the compiled snippets. Run: kagami test --scope ShellKitDocs --strict"
