@@ -133,10 +133,10 @@ struct DocumentationFenceRatchetTests {
     func syncScriptHasNotDrifted() throws {
         let script = TestPackagePaths.packageRoot()
             .appending(path: "scripts", directoryHint: .isDirectory)
-            .appending(path: "sync-doc-snippets.sh", directoryHint: .notDirectory)
+            .appending(path: "sync-doc-snippets.swift", directoryHint: .notDirectory)
         let digest = try Data(contentsOf: script).reduce(UInt64(0xcbf2_9ce4_8422_2325)) {
             ($0 ^ UInt64($1)) &* 0x100_0000_01b3
         }
-        #expect(digest == 0x38c1_3171_5a2c_b9d6, "edit the source in obyw-one/shi-archi, not this copy")
+        #expect(digest == 0x7795_8b27_688f_344a, "edit the source in obyw-one/shi-archi, not this copy")
     }
 }
