@@ -67,7 +67,7 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
                     spawned.yield(pid)
                     guard let ledger else { return }
                     let entry = ProcessLedgerEntry(
-                        id: entryID, pid: pid, pgid: getpgid(pid), startTime: ProcessIdentity.startTime(of: pid),
+                        id: entryID, pid: pid, pgid: spawnedGroup(of: pid), startTime: ProcessIdentity.startTime(of: pid),
                         verb: verb, command: args, cwd: cwd, owner: owner, started: Date(),
                         deadline: Date().addingTimeInterval(timeout), intent: intent
                     )
