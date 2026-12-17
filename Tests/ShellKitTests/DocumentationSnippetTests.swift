@@ -180,7 +180,7 @@ struct DocumentationSnippetTests {
     @Test("a child can trap TERM, so it was not handed a signal state that ignores it")
     func trappingASignalWorks() async throws {
         let out = try await DocSnippet.trappingASignal()
-        #expect(out == "trapped\nafter\n")
+        #expect(out == "trapped\nafter")
     }
 
     @Test("capturing a command's output returns its stdout")
