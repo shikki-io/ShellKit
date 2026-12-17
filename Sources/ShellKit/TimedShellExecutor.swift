@@ -115,13 +115,13 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// - Parameters:
     ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes through ``ExecutableResolver``.
     ///   - cwd: the child's working directory; the parent's when `nil`.
-    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
-    ///   - timeout: seconds before the child is terminated.
-    ///   - stdin: bytes written to the child's standard input, which is then closed.
     ///   - onStdout: called on a dispatch source thread per chunk. Must be
     ///     cheap and non-blocking: a slow sink stalls the drain, which is what
     ///     re-introduces the pipe-deadlock class. Buffer and hand off.
+    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
+    ///   - timeout: seconds before the child is terminated.
     ///   - onStderr: same contract for stderr.
+    ///   - stdin: bytes written to the child's standard input, which is then closed.
     ///   - onSpawn: called once with the child's pid, after it launched and before it is awaited.
     public func runStreaming(
         _ args: [String],
@@ -179,12 +179,12 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// - Parameters:
     ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes through ``ExecutableResolver``.
     ///   - cwd: the child's working directory; the parent's when `nil`.
-    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
-    ///   - stdin: bytes written to the child's standard input, which is then closed.
     ///   - deadline: ``ShellDeadline/after(_:)`` for a real limit,
     ///     ``ShellDeadline/unbounded`` for a run that ends when the work does.
     ///     `unbounded` removes the deadline and nothing else — the drain, the
     ///     cap, the `FD_CLOEXEC` fix and the cancellation ladder all stand.
+    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
+    ///   - stdin: bytes written to the child's standard input, which is then closed.
     ///   - stop: a stop button to hold while the run is in flight. Press it from
     ///     `onStdout` to end the child the moment you have what you came for.
     ///   - onStdout: called on a dispatch source thread per chunk. Must be cheap
