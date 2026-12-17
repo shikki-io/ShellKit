@@ -1,7 +1,7 @@
-# SwiftLint ratchet config for the shikki package.
-# Six custom rules the operator named in review; LintRulesTests counts their occurrences per file
-# against lint-baselines/lint-rules-baseline.txt, a shrink-only ceiling. The repo's governing
-# .swiftlint.yml and its baseline are untouched.
+# Read by `shi pre-pr`'s LintRules gate, which runs SwiftLint with this file over the Swift files a PR touches.
+# Only the fleet's custom rules below load: unchecked Sendable, untyped wire dictionaries, try? fallbacks,
+# hardcoded paths, deprecated path-component API, prose line comments, test package-root paths.
+# A copy of shikki's projects/shikki/.swiftlint-ratchet.yml; the repo's own .swiftlint.yml is unaffected.
 
 only_rules:
   - custom_rules
