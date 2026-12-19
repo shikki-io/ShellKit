@@ -7,9 +7,21 @@
 .kagami/*
 !.kagami/scopes.override.toml
 
-# moto code-intelligence cache — local tooling artefact, not source
-.moto
+# moto code-intelligence cache — the cache is local, the .moto marker itself is tracked
 .moto-cache/
+# graphify skill output dump — generated, not source
+graphify-out/
+
+# shield / gate run reports — local run artefacts
+reports/
+
+# Xcode / generic build output
+build/
+
+# per-package test scratch (run-namespaced, written by the test support) — never committed
+.tests/
+.test-runs/
+
 # Secrets — env files and every backup of them never belong in git.
 # A backup is git history, not a copy next to the file.
 .env
