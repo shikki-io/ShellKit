@@ -44,8 +44,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// methods, which is two copies of the concurrency contract that would
     /// have had to be kept in step by hand.
     ///
-    /// To receive live output as chunks arrive, call ``runStreaming`` directly
-    /// (via the `ShellExecutorProtocol` reference), or use the convenience
+    /// To receive live output as chunks arrive, call
+    /// ``ShellExecutorProtocol/runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` directly, or use the convenience
     /// overload ``run(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` on this
     /// concrete type. The full output is still returned in `ShellCommandResult`
     /// so the caller can stream live AND inspect the buffer after exit.
@@ -66,7 +66,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// returning the full output at exit.
     ///
     /// Convenience overload of ``run(_:cwd:env:timeout:stdin:)`` on the
-    /// concrete type. Delegates to ``runStreaming`` — all timeout,
+    /// concrete type. Delegates to ``runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:onSpawn:)`` — all timeout,
     /// SIGTERM/SIGKILL escalation, concurrency-cap and pipe-deadlock
     /// guarantees apply unchanged.
     ///
@@ -76,8 +76,8 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     ///
     ///   This overload exists only on `TimedShellExecutor`, not on
     ///   `ShellExecutorProtocol`. Callers holding a protocol reference call
-    ///   ``runStreaming`` directly; calling ``run`` through the protocol always
-    ///   buffers (sinks are nil). This is correct for test doubles, which have
+    ///   ``ShellExecutorProtocol/runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:)`` directly; calling
+    ///   ``ShellExecutorProtocol/run(_:cwd:env:timeout:stdin:)`` through the protocol always buffers (sinks are nil). Correct for test doubles, which have
     ///   no live output to emit.
     public func run(
         _ args: [String],
@@ -113,10 +113,15 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// a caller can stream AND keep the buffer.
     ///
     /// - Parameters:
+    ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes through ``ExecutableResolver``.
+    ///   - cwd: the child's working directory; the parent's when `nil`.
     ///   - onStdout: called on a dispatch source thread per chunk. Must be
     ///     cheap and non-blocking: a slow sink stalls the drain, which is what
     ///     re-introduces the pipe-deadlock class. Buffer and hand off.
+    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
+    ///   - timeout: seconds before the child is terminated.
     ///   - onStderr: same contract for stderr.
+    ///   - stdin: bytes written to the child's standard input, which is then closed.
     ///   - onSpawn: called once with the child's pid, after it launched and before it is awaited.
     public func runStreaming(
         _ args: [String],
@@ -172,10 +177,14 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
     /// ship together. See `RunCancellationTests`.
     ///
     /// - Parameters:
+    ///   - args: argv. An absolute `args[0]` execs directly; a bare name goes through ``ExecutableResolver``.
+    ///   - cwd: the child's working directory; the parent's when `nil`.
     ///   - deadline: ``ShellDeadline/after(_:)`` for a real limit,
     ///     ``ShellDeadline/unbounded`` for a run that ends when the work does.
     ///     `unbounded` removes the deadline and nothing else — the drain, the
     ///     cap, the `FD_CLOEXEC` fix and the cancellation ladder all stand.
+    ///   - env: extra variables merged OVER the parent's environment, never assigned in place of it.
+    ///   - stdin: bytes written to the child's standard input, which is then closed.
     ///   - stop: a stop button to hold while the run is in flight. Press it from
     ///     `onStdout` to end the child the moment you have what you came for.
     ///   - onStdout: called on a dispatch source thread per chunk. Must be cheap

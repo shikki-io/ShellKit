@@ -42,7 +42,7 @@ public struct TerminalRunResult: Sendable, Equatable {
     ///
     /// May be FEWER than asked for, and the difference is reported rather than
     /// swallowed: a signal this platform cannot ignore cannot be forwarded
-    /// either (see ``SignalForwarder``), so it gets no source and does not
+    /// either (see `SignalForwarder`), so it gets no source and does not
     /// appear here. On Windows that is every signal and this is empty — which a
     /// caller can act on, instead of believing Ctrl-C will reach the child.
     public let forwardedSignals: [Int32]
@@ -150,7 +150,7 @@ public enum TerminalProcess {
     /// nonisolated, so under 6.2's `NonisolatedNonsendingByDefault` this body
     /// would run on the caller's executor. A `@MainActor` caller would then
     /// perform `posix_spawn`, install the `sigaction` dispositions through
-    /// ``SignalForwarder`` — a PROCESS-WIDE change — and hold the main actor
+    /// `SignalForwarder` — a PROCESS-WIDE change — and hold the main actor
     /// for as long as the child owns the terminal, which for the interactive
     /// child this type exists to run is unbounded. The inheritance this type
     /// grants is of file descriptors, never of the caller's actor.

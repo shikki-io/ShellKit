@@ -80,8 +80,8 @@ public protocol ShellExecutorProtocol: Sendable {
     ///              SIGKILLed after the grace period if it does not exit.
     ///   - stdin: Optional data to pipe into the process's stdin.
     /// - Returns: ``ShellCommandResult`` on success (any exit code, including non-zero).
-    /// - Throws: ``ShellError.timeout`` if the process exceeds `timeout`.
-    ///           ``ShellError.launchFailed`` if `posix_spawn` fails.
+    /// - Throws: ``ShellError/timeout(args:limit:)`` if the process exceeds `timeout`;
+    ///           ``ShellError/launchFailed(args:underlying:)`` if `posix_spawn` fails.
     func run(
         _ args: [String],
         cwd: String?,

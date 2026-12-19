@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "availability": "team",
+      "governs": "The review rules harvested from the maintainer's own review comments, ranked by how often he has had to repeat them.",
+      "name": "obyw-review-rules",
+      "repo": "obyw-one/shi-archi"
+    },
+    {
+      "availability": "team",
+      "governs": "SOLID, DRY and KISS as actually enforced here, each bound to a fleet rule and a real incident.",
+      "name": "obyw-principles",
+      "repo": "obyw-one/shi-archi"
+    },
+    {
+      "availability": "team",
+      "governs": "The clean-archi layer shape a Swift type must mimic before it is written, and the package tree a repo must match.",
+      "name": "obyw-swift-archi",
+      "repo": "obyw-one/shi-archi"
+    },
+    {
+      "availability": "team",
+      "governs": "Swift Testing conventions, the makeSUT fixture pattern, and kagami scope registration.",
+      "name": "obyw-testing",
+      "repo": "obyw-one/shi-archi"
+    }
+  ]
+}
