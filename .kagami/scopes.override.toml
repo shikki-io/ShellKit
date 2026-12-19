@@ -222,8 +222,9 @@ name = "ShellKitTerminal"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTerminalTests"
-type_patterns = ["DisplayWidthTests", "BoxedTableParityTests", "TerminalTableLayoutTests", "TerminalPageTests", "TerminalThemeTests", "TerminalPagerTests"]
+type_patterns = ["MarkdownTableTests", "DisplayWidthTests", "BoxedTableParityTests", "TerminalTableLayoutTests", "TerminalPageTests", "TerminalThemeTests", "TerminalPagerTests"]
 test_file_patterns = [
+    "**/ShellKitTerminalTests/MarkdownTableTests.swift",
     "**/ShellKitTerminalTests/DisplayWidthTests.swift",
     "**/ShellKitTerminalTests/BoxedTableParityTests.swift",
     "**/ShellKitTerminalTests/TerminalTableLayoutTests.swift",
@@ -232,9 +233,9 @@ test_file_patterns = [
     "**/ShellKitTerminalTests/TerminalPagerTests.swift",
 ]
 # 84 = the measured count at the commit that added this scope, per suite:
-# DisplayWidth 16, Theme 16, TableLayout 15, Page 14, Pager 13, BoxedTableParity 10.
-# Not an estimate, and not a floor chosen to fit a run.
-expected_test_min = 84
+# DisplayWidth 16, Theme 16, TableLayout 15, Page 14, Pager 13, BoxedTableParity 10,
+# and MarkdownTable 6. Not an estimate, and not a floor chosen to fit a run.
+expected_test_min = 90
 timeout_seconds = 600
 description = "ShellKit — the ShellKitTerminal renderer: display width (CJK, emoji, ANSI), table fit by column priority, pagination and its envelope, the role theme with its plain fallback, the pager decision and a real paged spawn, and byte-parity with the renderer it extracts. Run: kagami test --scope ShellKitTerminal --strict"
 
