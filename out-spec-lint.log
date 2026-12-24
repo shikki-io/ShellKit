@@ -1,0 +1,2 @@
+error: spec lint failed: fileNotFound("/private/tmp/claude-501/s/042171914583/scratchpad/smoke/scratch-spec.md")
+2026-12-09T11:44:40+0100 info shikki.telemetry-emitter: [ShiKit] telemetry-emitter: flushed 1 payload(s)

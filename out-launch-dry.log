@@ -1,0 +1,8 @@
+2026-12-09T11:46:18+0100 info shikki.audit: [ShiKit] Starting system audit
+2026-12-09T11:46:22+0100 info shikki.audit: critical=1 recommendations=0 warnings=2 [ShiKit] System audit completed
+2026-12-09T11:46:33+0100 info shikki.mcp-client: [ShiKit] Spawned shikki-mcp (pid: 92188)
+2026-12-09T11:46:39+0100 info shikki.mcp-client: [ShiKit] Spawned shikki-mcp (pid: 92879)
+2026-12-09T11:46:44+0100 info shikki.mcp-client: [ShiKit] Spawned shikki-mcp (pid: 93758)
+2026-12-09T11:46:49+0100 info shikki.mcp-client: [ShiKit] Spawned shikki-mcp (pid: 94564)
+2026-12-09T11:46:54+0100 info shikki.mcp-client: [ShiKit] Spawned shikki-mcp (pid: 95510)
+2026-12-09T11:47:00+0100 error shikki.mcp-client: [ShiKit] Circuit breaker OPEN after 5 consecutive failures — MCP calls disabled

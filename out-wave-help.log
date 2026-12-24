@@ -1,0 +1,45 @@
+OVERVIEW: AI code production engine — spec to feature in one command.
+
+USAGE: shi wave <options> <subcommand>
+
+OPTIONS:
+  --spec <spec>           Path to the feature spec / TDDP markdown file.
+  --spec-id <spec-id>     Typed @db spec id to dispatch (engine path; use
+                          instead of --spec).
+  --wave-id <wave-id>     Typed @db wave row id (engine path; --wave selects by
+                          label).
+  --project <project>     Project path to generate code in (default: current
+                          directory).
+  --base <base>           Base branch/SHA for worktrees. Overrides spec `base:`
+                          and HEAD detection.
+  --wave <wave>           Wave label to dispatch (e.g. "W2"). Other waves are
+                          held.
+  --provider <provider>   Agent provider for this dispatch; overrides
+                          stages.dispatch-impl.
+  --scope <scope>         Scope (repo slug from
+                          ~/.shikki/config/flow-targets.toml) THIS checkout
+                          serves. Only needed for multi-scope specs; defaults
+                          to the spec's `scope:` / first `scopes:` entry.
+  --profile <profile>     Delivery pipeline profile for this run: full | fast |
+                          quick (default: full).
+  --dry-run               Show the plan without executing.
+  --no-context-inject     Dispatch without shikki's standing context (emits a
+                          drift event).
+  --skip-verify           Skip contract verification.
+  --fix-red               Resume and fix red tests from a previous run.
+  --verbose               Verbose output with full prompts.
+  --allow-rejected-files  Override SCIP sanitizer BLOCK: proceed with rejected
+                          context files excluded (audit-trail event emitted).
+                          (BR-SCIP-INJ-04)
+  --version               Show the version.
+  -h, --help              Show help information.
+
+SUBCOMMANDS:
+  gate-check              Decide whether a dispatched unit agent may stop (exit
+                          2 = keep working).
+  release                 Hand a wave's claim back to `pending` and read the
+                          row again
+  requeue                 Put a failed wave back to `pending` so it can be
+                          dispatched again
+
+  See 'shi help wave <subcommand>' for detailed help.

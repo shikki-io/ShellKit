@@ -292,6 +292,22 @@ public final class InteractiveProcess: Sendable {
         try sendLine(Data(text.utf8))
     }
 
+    /// Close the child's stdin, so a child that reads to EOF knows the
+    /// request is complete.
+    ///
+    /// A one-shot child — write a request, read an answer, exit — blocks
+    /// forever on a stdin that is still open, because "no more bytes yet"
+    /// and "no more bytes ever" look identical to it. Without this the
+    /// caller's only exit is its own deadline, which reads as a hung plugin
+    /// rather than a protocol it never completed.
+    ///
+    /// Idempotent, and safe after `terminate()`: closing a closed handle is
+    /// not an error worth propagating to a caller that is finishing anyway.
+    public func closeInput() {
+        guard !isTornDown else { return }
+        try? stdinWriter.close()
+    }
+
     // MARK: Reading
 
     /// Read one line (without its newline) from the child's stdout.
