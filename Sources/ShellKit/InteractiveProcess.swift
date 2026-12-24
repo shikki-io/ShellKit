@@ -216,13 +216,19 @@ public final class InteractiveProcess: Sendable {
     /// - Parameters:
     ///   - executablePath: an absolute path — resolve names with ``ExecutableResolver``.
     ///   - arguments: the child's argv after its name.
-    ///   - environment: extra variables merged over the parent's environment.
+    ///   - environment: the variables, read according to `environmentMode`.
+    ///   - environmentMode: `.merge` (the default) layers `environment` over the
+    ///     parent's; `.replace` makes it the child's WHOLE environment, for a
+    ///     child the host does not trust with its own. Under `.replace` there is
+    ///     no PATH, which is why `executablePath` must be absolute — it already
+    ///     must be, so nothing new is required of the caller.
     ///   - currentDirectory: working directory; nil inherits the parent's.
     /// - Throws: ``ShellError/launchFailed(args:underlying:)`` when the spawn fails.
     public init(
         executablePath: String,
         arguments: [String] = [],
         environment: [String: String] = [:],
+        environmentMode: ChildEnvironmentMode = .merge,
         currentDirectory: String? = nil
     ) throws {
         let stdinPipe = Pipe()
@@ -240,7 +246,9 @@ public final class InteractiveProcess: Sendable {
         #endif
 
         let proc = makeChildProcess(
-            ChildSpec(args: [executablePath] + arguments, cwd: currentDirectory, env: environment))
+            ChildSpec(
+                args: [executablePath] + arguments, cwd: currentDirectory, env: environment,
+                envMode: environmentMode))
         proc.standardInput = stdinPipe
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
