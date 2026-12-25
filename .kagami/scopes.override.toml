@@ -299,7 +299,7 @@ test_file_patterns = [
     "**/ShellKitTests/DocumentationFenceRatchetTests.swift",
 ]
 # 12 runnable examples + 4 ratchet tests. Measured counts, not a chosen floor.
-expected_test_min = 16
+expected_test_min = 17
 timeout_seconds = 600
 description = "ShellKit — the DocC catalog: every documented example compiles and runs, and the catalog's fences match the compiled snippets. Run: kagami test --scope ShellKitDocs --strict"
 
@@ -320,3 +320,18 @@ test_file_patterns = ["**/ShellKitTests/ProcessLivenessTests.swift"]
 expected_test_min = 10
 timeout_seconds = 300
 description = "ProcessLiveness.isGone as Bool? (gone/alive/UNKNOWN, where nil must never justify reclaiming a lock) on both the Darwin SZOMB and Linux /proc paths, and ProcessTree descendants/hasLiveDescendant which report the set and take no view on what an empty one means. Run: kagami test --scope ShellKitLiveness --strict"
+
+[[scopes]]
+# The subprocess half of the CoreKit tracked-work facts contract (backlog
+# f8c7db2e): the projection onto TrackedWork, liveness for a pid-backed entry,
+# and the activity a tracked run publishes while it runs. The back-compat suite
+# is load-bearing: adding a field to ProcessLedgerEntry would otherwise make
+# every pre-0.17 entry VANISH, because FileProcessLedger.entries() decodes with
+# try? — a reader would see an empty directory and conclude nothing is running.
+name = "ShellKitWorkTracking"
+test_target_name = "ShellKitTests"
+type_patterns = ["ProcessTrackedWorkSuite", "ProcessLedgerBackCompatSuite", "ProcessEntryLivenessSuite", "TrackedRunActivitySuite"]
+test_file_patterns = ["**/ShellKitTests/ProcessWorkTrackingTests.swift"]
+expected_test_min = 17
+timeout_seconds = 300
+description = "ProcessLedgerEntry.trackedWork (always requires .shell, so an iOS node declines it), ProcessEntryLiveness where a RECYCLED pid means the recorded work is gone and a missing start time means unknown, ProcessLedgerLiveness answering from the ledger, and TrackedShellExecutor accumulating WorkActivity from the runStreaming sinks. Run: kagami test --scope ShellKitWorkTracking --strict"

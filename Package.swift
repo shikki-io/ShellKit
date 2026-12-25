@@ -31,7 +31,7 @@ let package = Package(
         .library(name: "ShellKitTerminal", targets: ["ShellKitTerminal"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.21.0"),
+        .package(url: "https://github.com/obyw-one/CoreKit.git", from: "0.25.0"),
         .package(url: "https://github.com/swiftlang/swift-docc-plugin.git", from: "1.5.0"),
     ],
     targets: [
