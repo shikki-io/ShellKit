@@ -302,3 +302,21 @@ test_file_patterns = [
 expected_test_min = 16
 timeout_seconds = 600
 description = "ShellKit — the DocC catalog: every documented example compiles and runs, and the catalog's fences match the compiled snippets. Run: kagami test --scope ShellKitDocs --strict"
+
+[[scopes]]
+# Liveness and the process tree below a pid (backlog f8c7db2e). Measured
+# 2026-12-25: this package and shikki each had HALF the zombie answer with
+# OPPOSITE coverage — this one tested /proc state Z, inert on Darwin where
+# /proc is absent, so it reduced to kill(); shikki's MkdirSlot tested
+# kinfo_proc p_stat == SZOMB, correct on Darwin, kill()-only on Linux behind a
+# FIXME. A zombie answers kill(pid, 0) with success, which is how CI children
+# held both fleet build slots for 19 minutes. The zombie suite spawns a REAL
+# unreaped child rather than mocking the condition, and is .serialized because
+# an unreaped pid is process-global state.
+name = "ShellKitLiveness"
+test_target_name = "ShellKitTests"
+type_patterns = ["ProcessLivenessZombieSuite", "ProcessLivenessSuite", "ProcessTreeSuite"]
+test_file_patterns = ["**/ShellKitTests/ProcessLivenessTests.swift"]
+expected_test_min = 10
+timeout_seconds = 300
+description = "ProcessLiveness.isGone as Bool? (gone/alive/UNKNOWN, where nil must never justify reclaiming a lock) on both the Darwin SZOMB and Linux /proc paths, and ProcessTree descendants/hasLiveDescendant which report the set and take no view on what an empty one means. Run: kagami test --scope ShellKitLiveness --strict"
