@@ -18,6 +18,9 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
     private let verb: String
     private let intent: String?
     private let onLedgerFailure: @Sendable (any Error) -> Void
+    private let publishEvery: Duration
+    private let progressReading: (@Sendable (String) -> WorkProgress)?
+    private let lineLimit: Int
 
     public init(tracker: any ProcessTracking) {
         self.init(tracker: tracker, ledger: nil)
@@ -31,7 +34,10 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
         owner: ProcessOwner = .unknown,
         verb: String = "",
         intent: String? = nil,
-        onLedgerFailure: @escaping @Sendable (any Error) -> Void = { _ in }
+        onLedgerFailure: @escaping @Sendable (any Error) -> Void = { _ in },
+        publishEvery: Duration = .seconds(2),
+        lineLimit: Int = 20,
+        progressReading: (@Sendable (String) -> WorkProgress)? = nil
     ) {
         self.tracker = tracker
         self.ledger = ledger
@@ -39,6 +45,9 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
         self.verb = verb
         self.intent = intent
         self.onLedgerFailure = onLedgerFailure
+        self.publishEvery = publishEvery
+        self.lineLimit = lineLimit
+        self.progressReading = progressReading
     }
 
     public func run(
@@ -59,10 +68,16 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
         let entryID = UUID().uuidString
         let opened = LockedState(false)
         let (ledger, owner, verb, intent, onLedgerFailure) = (ledger, owner, verb, intent, onLedgerFailure)
+        let (publishEvery, progressReading) = (publishEvery, progressReading)
+        let publisher = ActivityPublisher(
+            ledger: ledger, publishEvery: publishEvery, lineLimit: lineLimit,
+            reading: progressReading, onFailure: onLedgerFailure)
         let outcome: Result<ShellCommandResult, Error>
         do {
             outcome = .success(try await TimedShellExecutor().runStreaming(
                 args, cwd: cwd, env: env, timeout: timeout, stdin: stdin,
+                onStdout: { publisher.observe($0, isError: false) },
+                onStderr: { publisher.observe($0, isError: true) },
                 onSpawn: { pid in
                     spawned.yield(pid)
                     guard let ledger else { return }
@@ -73,6 +88,7 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
                     )
                     do {
                         try ledger.record(entry)
+                        publisher.opened(entry)
                         opened.withLock { $0 = true }
                     } catch {
                         onLedgerFailure(error)
@@ -100,5 +116,73 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
             await tracker.unregister(pid: pid)
         }
         return try outcome.get()
+    }
+}
+
+/// Accumulates what a child writes and republishes its ledger entry, paced.
+///
+/// A separate type rather than a closure inside `run`, for two reasons. It
+/// kept that function under the complexity ceiling, and more usefully it puts
+/// the throttle where it can be reasoned about: the entry is a FILE another
+/// process reads, and a chatty child writes thousands of chunks. Rewriting the
+/// record on each one turns following a build into a disk-bound loop — on the
+/// machine that prompted this work, disk was already the binding constraint.
+///
+/// The activity accumulates on EVERY chunk; only the write is paced. Nothing
+/// is lost, it just becomes visible to other processes a moment later.
+private struct ActivityPublisher: Sendable {
+    private struct State {
+        var activity: WorkActivity
+        var entry: ProcessLedgerEntry?
+        var publishedAt: Date = .distantPast
+    }
+
+    private let ledger: (any ProcessLedger)?
+    private let publishEvery: Duration
+    private let reading: (@Sendable (String) -> WorkProgress)?
+    private let onFailure: @Sendable (any Error) -> Void
+    private let state: LockedState<State>
+
+    init(
+        ledger: (any ProcessLedger)?,
+        publishEvery: Duration,
+        lineLimit: Int,
+        reading: (@Sendable (String) -> WorkProgress)?,
+        onFailure: @escaping @Sendable (any Error) -> Void
+    ) {
+        self.ledger = ledger
+        self.publishEvery = publishEvery
+        self.reading = reading
+        self.onFailure = onFailure
+        self.state = LockedState(State(activity: WorkActivity(lineLimit: lineLimit)))
+    }
+
+    /// Called once the entry exists, so activity has somewhere to be written.
+    func opened(_ entry: ProcessLedgerEntry) {
+        state.withLock { $0.entry = entry }
+    }
+
+    /// Record a chunk, and republish if the pacing interval has elapsed.
+    func observe(_ chunk: Data, isError: Bool) {
+        guard let ledger, let text = String(data: chunk, encoding: .utf8), !text.isEmpty, let due = accumulate(text, isError: isError, at: Date()) else { return }
+        do { try ledger.update(due) } catch { onFailure(error) }
+    }
+
+    /// The entry to republish, or nil when there is nothing to write yet.
+    private func accumulate(_ text: String, isError: Bool, at now: Date) -> ProcessLedgerEntry? {
+        state.withLock { state in
+            if isError {
+                state.activity.observeError(text, at: now)
+            } else {
+                state.activity.observeOutput(text, at: now, reading: reading)
+            }
+            guard var entry = state.entry,
+                Duration.seconds(now.timeIntervalSince(state.publishedAt)) >= publishEvery
+            else { return nil }
+            state.publishedAt = now
+            entry.activity = state.activity
+            state.entry = entry
+            return entry
+        }
     }
 }
