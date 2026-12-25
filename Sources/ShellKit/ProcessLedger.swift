@@ -2,27 +2,12 @@ import CoreKit
 import Foundation
 
 /// Who asked for a process: the lane, session, flow and spec that started it.
-public struct ProcessOwner: Codable, Sendable, Equatable {
-    public var lane: String?
-    public var session: String?
-    public var flowCorrelation: String?
-    public var spec: String?
-    public var wave: String?
-
-    public init(
-        lane: String? = nil, session: String? = nil, flowCorrelation: String? = nil,
-        spec: String? = nil, wave: String? = nil
-    ) {
-        self.lane = lane
-        self.session = session
-        self.flowCorrelation = flowCorrelation
-        self.spec = spec
-        self.wave = wave
-    }
-
-    /// The owner of a spawn nobody named.
-    public static let unknown = ProcessOwner()
-}
+///
+/// The same five fields now live in CoreKit as ``WorkOwner``, because an
+/// in-process task on iOS has an owner too and the record is shared. This is
+/// an alias rather than a second struct: a duplicate here would be a second
+/// vocabulary for one concept, and every existing caller keeps compiling.
+public typealias ProcessOwner = WorkOwner
 
 /// Why a ledger entry ended.
 public enum ProcessEndReason: String, Codable, Sendable, Equatable {
@@ -61,11 +46,15 @@ public struct ProcessLedgerEntry: Codable, Sendable, Equatable, Identifiable {
     public var ended: Date?
     public var exitStatus: Int32?
     public var endReason: ProcessEndReason?
+    /// What has been seen of the child while it ran: bytes, last activity,
+    /// the tail of its output and how far it reports being.
+    public var activity: WorkActivity
 
     public init(
         id: String, pid: Int32, pgid: Int32, startTime: Double?, verb: String, command: [String],
         cwd: String?, owner: ProcessOwner, started: Date, deadline: Date?, intent: String?,
-        ended: Date? = nil, exitStatus: Int32? = nil, endReason: ProcessEndReason? = nil
+        ended: Date? = nil, exitStatus: Int32? = nil, endReason: ProcessEndReason? = nil,
+        activity: WorkActivity = WorkActivity()
     ) {
         self.id = id
         self.pid = pid
@@ -81,6 +70,33 @@ public struct ProcessLedgerEntry: Codable, Sendable, Equatable, Identifiable {
         self.ended = ended
         self.exitStatus = exitStatus
         self.endReason = endReason
+        self.activity = activity
+    }
+
+    /// Decoded field by field so an entry written by an older ShellKit, which
+    /// had no ``activity``, still reads rather than throwing.
+    ///
+    /// This matters more than it looks: `FileProcessLedger.entries()` decodes
+    /// with `try?`, so a synthesised initialiser would make every pre-0.17
+    /// entry VANISH from the ledger instead of failing loudly — a reader would
+    /// see an empty directory and conclude nothing was running.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        pid = try container.decode(Int32.self, forKey: .pid)
+        pgid = try container.decode(Int32.self, forKey: .pgid)
+        startTime = try container.decodeIfPresent(Double.self, forKey: .startTime)
+        verb = try container.decode(String.self, forKey: .verb)
+        command = try container.decode([String].self, forKey: .command)
+        cwd = try container.decodeIfPresent(String.self, forKey: .cwd)
+        owner = try container.decode(WorkOwner.self, forKey: .owner)
+        started = try container.decode(Date.self, forKey: .started)
+        deadline = try container.decodeIfPresent(Date.self, forKey: .deadline)
+        intent = try container.decodeIfPresent(String.self, forKey: .intent)
+        ended = try container.decodeIfPresent(Date.self, forKey: .ended)
+        exitStatus = try container.decodeIfPresent(Int32.self, forKey: .exitStatus)
+        endReason = try container.decodeIfPresent(ProcessEndReason.self, forKey: .endReason)
+        activity = try container.decodeIfPresent(WorkActivity.self, forKey: .activity) ?? WorkActivity()
     }
 }
 
@@ -90,10 +106,19 @@ public protocol ProcessLedger: Sendable {
     func record(_ entry: ProcessLedgerEntry) throws
     /// Mark the entry ended, with its exit status when it had one and the reason it ended.
     func close(id: String, exitStatus: Int32?, reason: ProcessEndReason, ended: Date) throws
+    /// Republish an entry that is already open, so another process can read
+    /// fresh activity without waiting for the child to end.
+    func update(_ entry: ProcessLedgerEntry) throws
     /// Every readable entry, open and closed, oldest first.
     func entries() throws -> [ProcessLedgerEntry]
     /// The file names of entries that exist but cannot be decoded.
     func unreadableEntries() throws -> [String]
+}
+
+extension ProcessLedger {
+    /// Default: republishing is an atomic rewrite, which is what ``record``
+    /// already is. A conformer that distinguishes the two may override it.
+    public func update(_ entry: ProcessLedgerEntry) throws { try record(entry) }
 }
 
 /// A ``ProcessLedger`` that keeps one JSON file per entry in a directory the caller supplies.
