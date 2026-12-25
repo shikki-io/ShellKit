@@ -17,8 +17,17 @@
 
 set -euo pipefail
 
-# Fleet rules (obyw-one/shi-archi): the whole tree against the baseline.
-"$(git rev-parse --show-toplevel)/scripts/fleet-lint.sh" || exit 1
+# Fleet rules (obyw-one/shi-archi) run further down, over THE FILES THIS PUSH CHANGES.
+#
+# They used to run here, over the whole tree ("fleet-lint.sh" with no argument, its
+# CI mode). That made every push carry the repository's entire standing debt: measured
+# 2026-12-25, develop itself reported 45 findings in 79 files, so a branch adding one
+# clean test file was refused for 45 violations it did not introduce. A gate that is red
+# before you start teaches people to reach for --no-verify, which is how the ten generated
+# artefacts of #64 got in.
+#
+# The whole tree is pre-pr's job and CI's job — everything before ship. A push is judged
+# on what it changes: fast and scoped while iterating.
 
 BOLD="\033[1m"; RED="\033[31m"; YELLOW="\033[33m"; GREEN="\033[32m"; CYAN="\033[36m"; RESET="\033[0m"
 ZERO="0000000000000000000000000000000000000000"
@@ -122,6 +131,15 @@ if [ -n "$FORMAT_OUT" ]; then
     echo "$FORMAT_OUT"
     FAILED=1
 fi
+
+# The fleet's shared rules over the files this push changes. Explicit files put
+# fleet-lint.sh in its touched-file mode: those files must reach zero, baseline or
+# not, which is the rule the baselines exist to make possible.
+FLEET_OUT=$(cd "$(git rev-parse --show-toplevel)" && ./scripts/fleet-lint.sh "${FILES[@]}" 2>&1) || {
+    echo -e "${RED}${BOLD}[pre-push] Fleet rule violations in the files this push changes:${RESET}"
+    echo "$FLEET_OUT"
+    FAILED=1
+}
 
 LINT_OUT=$(swiftlint lint --strict --quiet --config "$CONFIG" "${FILES[@]}" 2>&1 || true)
 # A TOOL DIAGNOSTIC IS NOT A CODE VIOLATION.
