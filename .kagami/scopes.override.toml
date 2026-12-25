@@ -332,6 +332,6 @@ name = "ShellKitWorkTracking"
 test_target_name = "ShellKitTests"
 type_patterns = ["ProcessTrackedWorkSuite", "ProcessLedgerBackCompatSuite", "ProcessEntryLivenessSuite", "TrackedRunActivitySuite"]
 test_file_patterns = ["**/ShellKitTests/ProcessWorkTrackingTests.swift"]
-expected_test_min = 17
+expected_test_min = 19
 timeout_seconds = 300
 description = "ProcessLedgerEntry.trackedWork (always requires .shell, so an iOS node declines it), ProcessEntryLiveness where a RECYCLED pid means the recorded work is gone and a missing start time means unknown, ProcessLedgerLiveness answering from the ledger, and TrackedShellExecutor accumulating WorkActivity from the runStreaming sinks. Run: kagami test --scope ShellKitWorkTracking --strict"

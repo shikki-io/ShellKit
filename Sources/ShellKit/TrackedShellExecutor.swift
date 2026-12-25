@@ -107,6 +107,8 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
             case .failure(let error): (status, reason) = (nil, ProcessEndReason(error: error))
             }
             do {
+                // WHY: close() sets only the terminal fields, so the final activity must land first.
+                if let final = publisher.flush() { try ledger.update(final) }
                 try ledger.close(id: entryID, exitStatus: status, reason: reason, ended: Date())
             } catch {
                 onLedgerFailure(error)
@@ -129,7 +131,9 @@ public struct TrackedShellExecutor: ShellExecutorProtocol {
 /// machine that prompted this work, disk was already the binding constraint.
 ///
 /// The activity accumulates on EVERY chunk; only the write is paced. Nothing
-/// is lost, it just becomes visible to other processes a moment later.
+/// is lost BECAUSE `flush()` is called when the run ends — without that final
+/// write the pacing would discard whatever arrived in the last window, which
+/// for a sub-second run is almost all of it.
 private struct ActivityPublisher: Sendable {
     private struct State {
         var activity: WorkActivity
@@ -166,6 +170,25 @@ private struct ActivityPublisher: Sendable {
     func observe(_ chunk: Data, isError: Bool) {
         guard let ledger, let text = String(data: chunk, encoding: .utf8), !text.isEmpty, let due = accumulate(text, isError: isError, at: Date()) else { return }
         do { try ledger.update(due) } catch { onFailure(error) }
+    }
+
+    /// The entry carrying everything observed, regardless of the throttle.
+    ///
+    /// Called once when the run ends. WITHOUT THIS THE THROTTLE LOSES DATA
+    /// PERMANENTLY rather than delaying it: `close` writes only the terminal
+    /// fields, so whatever accumulated since the last paced write never
+    /// reached disk. With the default 2 s pacing that is MOST of a short
+    /// run — the first chunk writes, and everything in the next two seconds
+    /// did not. The doc above used to claim nothing was lost; it was wrong,
+    /// and this is what makes it true.
+    func flush() -> ProcessLedgerEntry? {
+        state.withLock { state in
+            guard var entry = state.entry else { return nil }
+            entry.activity = state.activity
+            state.entry = entry
+            state.publishedAt = Date()
+            return entry
+        }
     }
 
     /// The entry to republish, or nil when there is nothing to write yet.
