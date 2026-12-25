@@ -299,7 +299,10 @@ test_file_patterns = [
     "**/ShellKitTests/DocumentationFenceRatchetTests.swift",
 ]
 # 12 runnable examples + 4 ratchet tests. Measured counts, not a chosen floor.
-expected_test_min = 17
+# Restored to 16 on 2026-12-25: 7fe252d raised it to 17 while adding the new
+# ShellKitWorkTracking scope (whose 17 it is) and adding NO doc test. 16 is the
+# population both files actually declare, and the line above already said so.
+expected_test_min = 16
 timeout_seconds = 600
 description = "ShellKit — the DocC catalog: every documented example compiles and runs, and the catalog's fences match the compiled snippets. Run: kagami test --scope ShellKitDocs --strict"
 
@@ -335,3 +338,15 @@ test_file_patterns = ["**/ShellKitTests/ProcessWorkTrackingTests.swift"]
 expected_test_min = 19
 timeout_seconds = 300
 description = "ProcessLedgerEntry.trackedWork (always requires .shell, so an iOS node declines it), ProcessEntryLiveness where a RECYCLED pid means the recorded work is gone and a missing start time means unknown, ProcessLedgerLiveness answering from the ledger, and TrackedShellExecutor accumulating WorkActivity from the runStreaming sinks. Run: kagami test --scope ShellKitWorkTracking --strict"
+
+[[scopes]]
+name = "ShellKitScopeFloors"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["KagamiScopeFloorRatchetTests"]
+test_file_patterns = ["**/ShellKitTests/KagamiScopeFloorRatchetTests.swift"]
+# 1 test. Measured, not chosen.
+expected_test_min = 1
+timeout_seconds = 300
+description = "ShellKit — a kagami scope may not declare a floor above the number of tests its own declared files hold. Added after 7fe252d raised ShellKitDocs to 17 while adding no doc test: the scope then passed 16/16 and still exited 2, which reads as a DocC or runner fault and is a registry one. Run: kagami test --scope ShellKitScopeFloors"
