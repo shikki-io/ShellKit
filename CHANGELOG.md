@@ -21,7 +21,11 @@ MINOR, pre-1.0, with no source break. Requires CoreKit 0.25.0.
 
 MINOR, pre-1.0, with no source break. The CoreKit requirement is unchanged.
 
-**New — `MarkdownTable` in `ShellKitTerminal`** (#61), a GitHub-flavoured markdown table for output read in a PR, an issue or a report. **Fix — a `ShellError` says what happened** (#60): a timeout names the command and the limit, a failed launch names the command and the error. **Docs — a DocC catalog** (#36).
+**New — `MarkdownTable` in `ShellKitTerminal`** (#61). A GitHub-flavoured markdown table, for output read in a PR, an issue or a report. `BoxedTable` stays the terminal form. Columns carry an alignment, a `|` inside a cell is escaped, a newline becomes `<br>`, a short row is padded and a long one is cut to the header's width.
+
+**Fix — a `ShellError` says what happened** (#60). It conforms to `LocalizedError`: a timeout names the command and the limit it passed, and a failed launch names the command and the underlying error, instead of Foundation's "The operation couldn't be completed".
+
+**Docs — a DocC catalog** (#36). Choosing a process API, migrating from `Process()`, and examples that are checked against compiled code.
 
 ## 0.15.0 — 2026-12-16
 
