@@ -139,7 +139,9 @@ struct ProcessLedgerBackCompatSuite {
         let back = try codec.decode(ProcessLedgerEntry.self, from: codec.encode(entry))
         #expect(back.activity.outputBytes == entry.activity.outputBytes)
         #expect(back.activity.errorBytes == entry.activity.errorBytes)
-        #expect(back.activity.lastLines == ["line"])
+        #expect(
+            back.activity.lastLines == ["line", "bad"],
+            "the tail interleaves BOTH streams — observeError absorbs a line too")
     }
 }
 
