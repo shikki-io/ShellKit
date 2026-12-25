@@ -205,7 +205,7 @@ struct TrackedRunActivitySuite {
         let ledger = FileProcessLedger(directory: directory)
         let executor = TrackedShellExecutor(
             tracker: NoTracking(), ledger: ledger, owner: ProcessOwner(lane: "test"),
-            verb: "echo", publishEvery: .zero)
+            verb: "echo")
         _ = try await executor.run(
             [HostPath.sh, "-c", "echo one; echo two 1>&2"],
             cwd: nil, env: nil, timeout: 30, stdin: nil)
@@ -223,7 +223,7 @@ struct TrackedRunActivitySuite {
         defer { try? FileManager.default.removeItem(at: directory) }
         let ledger = FileProcessLedger(directory: directory)
         let executor = TrackedShellExecutor(
-            tracker: NoTracking(), ledger: ledger, verb: "echo", publishEvery: .zero,
+            tracker: NoTracking(), ledger: ledger, verb: "echo",
             progressReading: { line in
                 WorkProgress(completed: line.count, total: 99, label: "chars")
             })
@@ -232,6 +232,49 @@ struct TrackedRunActivitySuite {
         let entry = try #require(try ledger.entries().first)
         #expect(entry.activity.progress?.completed == 4)
         #expect(entry.activity.progress?.label == "chars")
+    }
+
+    /// The regression 0.17.0 shipped.
+    ///
+    /// An hour of pacing means no throttled write can possibly fire, so if the
+    /// bytes are on disk the END-OF-RUN FLUSH is the only thing that put them
+    /// there. Before the fix, `close` wrote only the terminal fields, so
+    /// everything since the last paced write was lost — and with the 2 s
+    /// default that is most of a short run.
+    @Test("a run shorter than the pacing window still records BOTH streams")
+    func pacingDoesNotLoseAShortRun() async throws {
+        let directory = makeLedgerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ledger = FileProcessLedger(directory: directory)
+        let executor = TrackedShellExecutor(
+            tracker: NoTracking(), ledger: ledger, verb: "echo",
+            publishEvery: .seconds(3600))
+        _ = try await executor.run(
+            [HostPath.sh, "-c", "echo one; echo two 1>&2"],
+            cwd: nil, env: nil, timeout: 30, stdin: nil)
+        let entry = try #require(try ledger.entries().first)
+        #expect(entry.activity.outputBytes > 0, "stdout lost to the pacing window")
+        #expect(entry.activity.errorBytes > 0, "stderr lost to the pacing window")
+        #expect(entry.activity.lastLines.contains("two"))
+        #expect(entry.ended != nil, "the flush must not stop close from running")
+        #expect(entry.endReason == .exited)
+    }
+
+    @Test("stderr arriving with no stdout at all is still recorded")
+    func stderrOnlyIsRecorded() async throws {
+        let directory = makeLedgerDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ledger = FileProcessLedger(directory: directory)
+        let executor = TrackedShellExecutor(
+            tracker: NoTracking(), ledger: ledger, verb: "echo",
+            publishEvery: .seconds(3600))
+        _ = try await executor.run(
+            [HostPath.sh, "-c", "echo only-stderr 1>&2"],
+            cwd: nil, env: nil, timeout: 30, stdin: nil)
+        let entry = try #require(try ledger.entries().first)
+        #expect(entry.activity.errorBytes > 0)
+        #expect(entry.activity.outputBytes == 0)
+        #expect(entry.activity.lastActivityAt != nil)
     }
 
     @Test("a run with no ledger still succeeds")

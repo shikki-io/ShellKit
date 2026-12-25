@@ -216,13 +216,19 @@ public final class InteractiveProcess: Sendable {
     /// - Parameters:
     ///   - executablePath: an absolute path — resolve names with ``ExecutableResolver``.
     ///   - arguments: the child's argv after its name.
-    ///   - environment: extra variables merged over the parent's environment.
+    ///   - environment: the variables, read according to `environmentMode`.
+    ///   - environmentMode: `.merge` (the default) layers `environment` over the
+    ///     parent's; `.replace` makes it the child's WHOLE environment, for a
+    ///     child the host does not trust with its own. Under `.replace` there is
+    ///     no PATH, which is why `executablePath` must be absolute — it already
+    ///     must be, so nothing new is required of the caller.
     ///   - currentDirectory: working directory; nil inherits the parent's.
     /// - Throws: ``ShellError/launchFailed(args:underlying:)`` when the spawn fails.
     public init(
         executablePath: String,
         arguments: [String] = [],
         environment: [String: String] = [:],
+        environmentMode: ChildEnvironmentMode = .merge,
         currentDirectory: String? = nil
     ) throws {
         let stdinPipe = Pipe()
@@ -240,7 +246,9 @@ public final class InteractiveProcess: Sendable {
         #endif
 
         let proc = makeChildProcess(
-            ChildSpec(args: [executablePath] + arguments, cwd: currentDirectory, env: environment))
+            ChildSpec(
+                args: [executablePath] + arguments, cwd: currentDirectory, env: environment,
+                envMode: environmentMode))
         proc.standardInput = stdinPipe
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
@@ -282,6 +290,22 @@ public final class InteractiveProcess: Sendable {
     /// Write a UTF-8 string followed by a newline to the child's stdin.
     public func sendLine(_ text: String) throws {
         try sendLine(Data(text.utf8))
+    }
+
+    /// Close the child's stdin, so a child that reads to EOF knows the
+    /// request is complete.
+    ///
+    /// A one-shot child — write a request, read an answer, exit — blocks
+    /// forever on a stdin that is still open, because "no more bytes yet"
+    /// and "no more bytes ever" look identical to it. Without this the
+    /// caller's only exit is its own deadline, which reads as a hung plugin
+    /// rather than a protocol it never completed.
+    ///
+    /// Idempotent, and safe after `terminate()`: closing a closed handle is
+    /// not an error worth propagating to a caller that is finishing anyway.
+    public func closeInput() {
+        guard !isTornDown else { return }
+        try? stdinWriter.close()
     }
 
     // MARK: Reading

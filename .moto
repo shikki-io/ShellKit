@@ -1,0 +1,18 @@
+# .moto -- DNS for code
+# This file tells AI agents where to find the project's architecture cache.
+
+[project]
+name = "ShellKit"
+language = "swift"
+
+[cache]
+commit = "acbef056"
+schema = "1"
+branches = ["main"]
+
+[cache.local]
+path = ".moto-cache/"
+
+[attribution]
+authors = ["Jeoffrey Thirot <Fr0zenSide@obyw.one>"]
+created = "2026-08-08T16:00:25Z"

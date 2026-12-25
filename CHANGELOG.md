@@ -3,6 +3,20 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.18.0 — 2026-12-25
+
+MINOR, pre-1.0, with no source break. The CoreKit requirement is unchanged (0.25.0).
+
+**New — a child can be given its whole environment** (#64). A launch can replace the host's environment entirely instead of only merging extras over it, so a child sees exactly the variables it is handed. `InteractiveProcess` can also close the child's stdin.
+
+**Fix — the activity a run accumulated is flushed when it ends** (#68). The last activity seen before a run closed was dropped when it arrived inside the publish throttle; the close now writes it, so a follower reads the final state. This is the fix that was prepared as 0.17.1, folded into this release.
+
+**Fix — the musl build of `ProcessLivenessTests`** (#64). The Linux musl arm compiles.
+
+**Internal — the `ShellKitDocs` scope asks for the 16 tests it has, not 17** (#70).
+
+**Internal — generated artefacts are worktree-local files and leave the branch** (#64).
+
 ## 0.17.0 — 2026-12-25
 
 MINOR, pre-1.0, with no source break. Requires CoreKit 0.25.0.
