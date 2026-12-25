@@ -7,6 +7,8 @@ import Testing
 import Darwin
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 
 /// Spawns `/usr/bin/true`, waits for it to exit, and deliberately does NOT

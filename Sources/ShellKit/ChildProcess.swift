@@ -23,19 +23,52 @@ import Foundation
 /// repeated at every hop. The public `run` / `runStreaming` surface still takes
 /// them separately — that is the ergonomic spelling a call site wants — and
 /// bundles them here, once, on the way in.
+/// How a child's environment is built from ``ChildSpec/env``.
+///
+/// The default is ``merge``, which is what every caller did before this type
+/// existed, so adding the mode changed no behaviour anywhere.
+public enum ChildEnvironmentMode: Sendable, Equatable {
+    /// `env` is merged OVER a copy of the parent's environment, so the child
+    /// keeps PATH, HOME and TERM. Right for a tool the host runs on its own
+    /// behalf.
+    case merge
+
+    /// `env` IS the child's whole environment — the parent's is not inherited
+    /// at all, not even PATH.
+    ///
+    /// This exists for a child the host does not trust with its own
+    /// environment: a plugin binary receiving a sanitized env must not also
+    /// receive the host's tokens, broker sockets and credentials merely
+    /// because nobody listed them. Merging cannot express that, because the
+    /// unsafe variables are the ones the caller never names.
+    ///
+    /// The caller owns the consequences: a child launched this way has no
+    /// PATH, so ``ChildSpec/args`` must start with an ABSOLUTE executable —
+    /// a bare name has nowhere to be looked up.
+    case replace
+}
+
 struct ChildSpec: Sendable {
     /// argv. An absolute `args[0]` is exec'd directly; a bare name goes through
     /// the platform's lookup.
     let args: [String]
     /// Working directory; `nil` inherits the caller's.
     let cwd: String?
-    /// Extra variables, merged OVER the parent's environment — never replacing it.
+    /// The variables, read according to ``envMode``. `nil` inherits the
+    /// parent's environment untouched whatever the mode says — "no opinion"
+    /// is not the same request as "an empty environment".
     let env: [String: String]?
+    /// Whether ``env`` is merged over the parent's or IS the whole environment.
+    let envMode: ChildEnvironmentMode
 
-    init(args: [String], cwd: String? = nil, env: [String: String]? = nil) {
+    init(
+        args: [String], cwd: String? = nil, env: [String: String]? = nil,
+        envMode: ChildEnvironmentMode = .merge
+    ) {
         self.args = args
         self.cwd = cwd
         self.env = env
+        self.envMode = envMode
     }
 }
 
@@ -64,17 +97,21 @@ func makeChildProcess(_ spec: ChildSpec) -> Process {
         process.currentDirectoryURL = URL(fileURLWithPath: cwd)
     }
 
-    // A non-nil `environment` REPLACES the parent's, so extras are merged over
-    // a copy of it rather than assigned on their own. Assigning `env` directly
-    // would hand the child a two-entry environment with no PATH, no HOME and no
-    // TERM — which a terminal-attached child notices immediately and a captured
-    // one notices only sometimes.
-    if let extraEnv = spec.env, !extraEnv.isEmpty {
-        var merged = ProcessInfo.processInfo.environment
-        for (key, value) in extraEnv {
-            merged[key] = value
+    // WHY: Foundation's `environment` is all-or-nothing, so `.merge` must assign a merged COPY of the parent's — the extras alone would leave the child with no PATH, HOME or TERM.
+    if let requestedEnv = spec.env {
+        switch spec.envMode {
+        case .merge:
+            if !requestedEnv.isEmpty {
+                var merged = ProcessInfo.processInfo.environment
+                for (key, value) in requestedEnv {
+                    merged[key] = value
+                }
+                process.environment = merged
+            }
+        case .replace:
+            // WHY: assigned even when empty — an empty REPLACE is a child with no environment at all, which is a stated request and not an oversight.
+            process.environment = requestedEnv
         }
-        process.environment = merged
     }
     return process
 }

@@ -1,5 +1,6 @@
 # SPM / Swift build artefacts — never committed
 .build/
+.build-linux/
 .swiftpm/
 
 # kagami scratch (history shards, caches) — never committed

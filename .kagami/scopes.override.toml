@@ -81,11 +81,11 @@ name = "ShellKitInteractive"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
-type_patterns = ["InteractiveProcessTests"]
-test_file_patterns = ["**/ShellKitTests/InteractiveProcessTests.swift"]
-expected_test_min = 7
+type_patterns = ["InteractiveProcessTests", "ChildProcessEnvironmentTests"]
+test_file_patterns = ["**/ShellKitTests/InteractiveProcessTests.swift", "**/ShellKitTests/ChildProcessEnvironmentTests.swift"]
+expected_test_min = 13
 timeout_seconds = 600
-description = "ShellKit — InteractiveProcess: interleaved exchange, deadline reads, stderr drain, SIGKILL escalation, ExecutableResolver. Run: kagami test --scope ShellKitInteractive --strict"
+description = "ShellKit — InteractiveProcess and the child environment it spawns with: interleaved exchange, deadline reads, stderr drain, SIGKILL escalation, ExecutableResolver, and ChildSpec.envMode (W1 of spec a146fcb2). The mode exists because a child the host does not trust with its own environment — a plugin binary — must receive ONLY what it was handed, which merging cannot express: the variables that must not travel are the ones the caller never names. T-PB-01 merge keeps the parent PATH and adds the extras; T-PB-02 replace hands over exactly what was named and PATH is absent; T-PB-03 the default is merge, so no existing caller changed, a nil env still inherits whatever the mode says, an explicit empty replace really is an empty environment, and InteractiveProcess carries the mode to its child. Run: kagami test --scope ShellKitInteractive --strict"
 
 # runStreaming / ShellExecutorProtocol (Swift Testing), likewise unscoped until now.
 [[scopes]]
