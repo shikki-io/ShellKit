@@ -90,6 +90,37 @@ struct RunStreamingTests {
         #expect(result.exitCode == 0)
         #expect(result.stdoutString == "plain")
     }
+
+    /// The regression anchor for the protocol default that ignores the sinks.
+    /// A call through `any ShellExecutorProtocol` must reach the real executor's
+    /// `runStreaming(_:options:)` — not the default that delegates to `run` and
+    /// drops both sinks. Before the fix this returned exit code 0 with no live
+    /// output; the sinks were never called.
+    @Test("the protocol call streams both sinks through the real executor")
+    func protocolCallStreamsBothSinks() async throws {
+        let exec: any ShellExecutorProtocol = TimedShellExecutor()
+        let out = LockedState(Data())
+        let err = LockedState(Data())
+
+        let result = try await exec.runStreaming(
+            ["sh", "-c", "printf 'alpha\\n'; printf 'oops\\n' 1>&2"],
+            options: ShellStreamOptions(
+                timeout: 10,
+                onStdout: { chunk in out.withLock { $0.append(chunk) } },
+                onStderr: { chunk in err.withLock { $0.append(chunk) } }
+            )
+        )
+
+        #expect(result.exitCode == 0)
+        #expect(
+            (String(data: out.withLock { $0 }, encoding: .utf8) ?? "").contains("alpha"),
+            "the stdout sink must receive the bytes"
+        )
+        #expect(
+            (String(data: err.withLock { $0 }, encoding: .utf8) ?? "").contains("oops"),
+            "the stderr sink must receive the bytes"
+        )
+    }
 }
 
 /// A conformer that implements ONLY `run` — the shape every existing test

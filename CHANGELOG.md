@@ -3,6 +3,20 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.17.0 — 2026-12-25
+
+MINOR, pre-1.0, with no source break. Requires CoreKit 0.25.0.
+
+**New — liveness that sees a zombie, on both platforms** (#65). `ProcessLiveness.isGone(_:) -> Bool?` answers gone, alive, or `nil` when it cannot tell. Darwin reads `kinfo_proc.p_stat == SZOMB` through `sysctl`; Linux reads the state letter in `/proc/<pid>/stat`; `EPERM` counts as alive, never gone. Before this, the zombie check sat behind a `/proc` read, so on Darwin a zombie was reported alive. `ProcessTree.descendants(of:)` and `hasLiveDescendant(of:)` walk the tree below a pid and answer `nil` when the process table cannot be read. The old `processIsGone` stays as a shim that answers `false` on doubt.
+
+**New — a ledger entry is tracked work, and a run publishes what it sees** (#65). `ProcessOwner` is now a typealias of CoreKit's `WorkOwner`. `ProcessLedgerEntry` carries a `WorkActivity`, filled by `TrackedShellExecutor` from the streaming sinks, and `ActivityPublisher` rewrites the open entry on a throttle (`publishEvery`, default 2 s) so another process can follow a running child. `ProcessEntryLiveness.isGone(_:)` checks a closed entry, then the pid, then the recorded start time, so a recycled pid is never taken for the recorded work. `ProcessLedgerLiveness` conforms to CoreKit's `WorkLivenessProbe`, and `ProcessLedgerEntry.trackedWork` declares `WorkRequirement.shell`. `ProcessEndReason.workEndReason` bridges to CoreKit's end reason: map the pair `(endReason, endStatus)`, never the reason alone.
+
+**Fix — entries written before 0.17.0 still decode** (#65). The entry decoder reads `activity` with `decodeIfPresent`, so adding the field does not make every older entry disappear from `entries()`.
+
+**Internal — a call through `ShellExecutorProtocol` reaches the real executor's streaming sinks** (#63), now covered by a test.
+
+**Changed — CoreKit floor is 0.25.0** (#65).
+
 ## 0.16.0 — 2026-12-19
 
 MINOR, pre-1.0, with no source break. The CoreKit requirement is unchanged.

@@ -1,13 +1,13 @@
 {
-  "originHash" : "a841f0f623d9172ff067197072c65113e78c6794323b5a0423534b0e46618306",
+  "originHash" : "37d2ea22a93e3c2f5ba49704e90376dbfe1fe70ea4cbdce468055cd819107cf4",
   "pins" : [
     {
       "identity" : "corekit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/obyw-one/CoreKit.git",
       "state" : {
-        "revision" : "bf9c023c98be2b5da998e2dc0051eb3abff823fc",
-        "version" : "0.21.0"
+        "revision" : "23d357449ffa1261c1f832441075e6fa2499ba96",
+        "version" : "0.25.0"
       }
     },
     {
