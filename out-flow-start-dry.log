@@ -1,2 +1,0 @@
-[flow] dispatch REFUSED: dispatch refused — @db reports no ready wave for spec b48c1848-5822-4257-8c36-40acb28e8674: the spec is not upserted, every wave is done or claimed, or every pending wave waits on a dependency. The markdown parse would re-dispatch shipped work, so this is a refusal, not a fallback.
-2026-12-09T11:44:17+0100 info shikki.telemetry-emitter: [ShiKit] telemetry-emitter: flushed 1 payload(s)
