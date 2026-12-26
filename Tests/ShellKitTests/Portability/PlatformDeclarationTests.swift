@@ -1,3 +1,4 @@
+import CoreKitTestSupport
 import Foundation
 import Testing
 
@@ -27,15 +28,11 @@ import Testing
 @Suite("ShellKit declares every Apple platform the fleet ships on")
 struct PlatformDeclarationTests {
     private static func manifest() throws -> String {
-        var dir = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 {
-            dir = dir.deletingLastPathComponent()
-            let candidate = dir.appending(path: "Package.swift")
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return try String(contentsOf: candidate, encoding: .utf8)
-            }
+        let candidate = TestPackagePaths.packageRoot().appending(path: "Package.swift")
+        guard FileManager.default.fileExists(atPath: candidate.path) else {
+            throw PlatformDeclarationError.manifestNotFound
         }
-        throw PlatformDeclarationError.manifestNotFound
+        return try String(contentsOf: candidate, encoding: .utf8)
     }
 
     /// The `platforms:` array only, so a floor named in prose cannot satisfy a
@@ -85,14 +82,12 @@ struct PlatformDeclarationTests {
     /// numbers retyped here.
     @Test("every floor CoreKit declares is matched exactly, read from CoreKit's own manifest")
     func floorsMatchCoreKit() throws {
-        var dir = URL(fileURLWithPath: #filePath)
-        var checkout: URL?
-        for _ in 0..<6 {
-            dir = dir.deletingLastPathComponent()
-            let candidate = dir.appending(path: ".build/checkouts/CoreKit/Package.swift")
-            if FileManager.default.fileExists(atPath: candidate.path) { checkout = candidate; break }
-        }
-        guard let checkout, let coreKit = try? String(contentsOf: checkout, encoding: .utf8) else {
+        let checkout = TestPackagePaths.packageRoot()
+            .appending(path: ".build")
+            .appending(path: "checkouts")
+            .appending(path: "CoreKit")
+            .appending(path: "Package.swift")
+        guard let coreKit = try? String(contentsOf: checkout, encoding: .utf8) else {
             // WHY: a fresh clone has no checkout yet, and a missing dependency must not read as a floor mismatch.
             return
         }
@@ -110,7 +105,7 @@ struct PlatformDeclarationTests {
     func watchOSDerivationIsRecorded() throws {
         let text = try Self.manifest()
         #expect(try Self.declaredPlatforms().contains(".watchOS(.v10)"))
-        #expect(text.contains("WATCHOS 10 IS DERIVED"))
+        #expect(text.contains("watchOS 10 is the single DERIVED floor"))
     }
 }
 
