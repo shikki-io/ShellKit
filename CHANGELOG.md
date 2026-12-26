@@ -3,6 +3,34 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.19.0 — 2026-12-26
+
+MINOR, pre-1.0, with no source break and no behaviour change. The CoreKit requirement is unchanged (0.25.0). This release adds platform DECLARATIONS and the documentation that says what they do and do not mean; not one line of runtime code changed.
+
+**New — every Apple platform the fleet ships on is declared** (#72). `platforms` now carries macOS 14, iOS 17, tvOS 18, visionOS 1 and watchOS 10. The first four are copied from CoreKit's own manifest and never invented. watchOS 10 is the single DERIVED floor, because CoreKit declares no watchOS: it applies CoreKit's stated rule for visionOS — "the release that matches iOS 17" — whose watchOS answer is 10. The durable fix is for CoreKit to declare watchOS so one source governs every consumer.
+
+**Why a declaration is needed at all.** SwiftPM builds a dependency at the DEPENDENCY's own floor, never the app's, so a platform this package omits is resolved at SwiftPM's oldest version for it. Measured, not argued — before this release, building a ShellKit consumer for iOS failed with `error: The package product 'CoreKit-product' requires minimum platform version 17.0 for the iOS platform, but this target supports 15.0 (in target 'ShellKit')`. ShellKit defaulted to iOS 15.0, under CoreKit's 17.0, and resolution died before any file compiled. A consuming app cannot override a dependency's floor.
+
+**What this release does NOT claim.** A declaration is a RESOLUTION CONTRACT, not a support claim. `Process` does not exist on iOS, tvOS, watchOS or visionOS, and most of this package is about `Process`, so those four resolve and then fail to compile, by design. Measured at the release tree with `xcodebuild -destination 'generic/platform=...'`:
+
+| Platform | Floor | Resolves | Compiles | Runs | Why |
+|---|---|---|---|---|---|
+| macOS | 14 | yes | yes | **yes** | the reference platform |
+| Linux (musl/glibc) | n/a | yes | yes | **yes** | `.woodpecker/linux-build.yml` runs the whole suite |
+| iOS | 17 | yes | no | no | no `Process`, no `fork`/`posix_spawn`, no shell, sandboxed filesystem |
+| tvOS | 18 | yes | no | no | same |
+| visionOS | 1 | yes | no | no | same |
+| watchOS | 10 | yes | no | no | same |
+| Windows | n/a | yes | unproven | unproven | `canImport(WinSDK)` branches exist, no Windows toolchain has compiled them (backlog afb8cd83) |
+
+A consumer links ShellKit from a multi-platform app by gating the edge with `.when(platforms: [.macOS])`. A DIRECT consumer on one of the four gets missing-API errors rather than a manifest refusal; the fix for that is a product split separating the portable process-tracking vocabulary from the spawning implementation, which is a fleet API decision tracked as backlog `def5d8af` and deliberately not taken here. The portable half already exists: CoreKit 0.25.0 ships the neutral `WorkLedger` / `TrackedWork` contract, so an app that wants process-tracking types on iOS links CoreKit.
+
+**Docs — a Platform support table** (#72), in the README and on the DocC landing page, carrying the table above with the reason per row.
+
+**Internal — the floors are pinned by tests** (#72). New scope `ShellKitPlatformDeclaration` (5 tests), one per platform family, plus a check that reads CoreKit's floors out of `.build/checkouts` and compares — so a CoreKit floor rise reds here instead of reaching a consumer as a resolution error.
+
+**Internal — the manifest's rationale moved from the package body to a `///` header** (#72). `line_comment_not_doc` counts prose inside a body; the platform notes are now a doc comment on `let package`, where DocC can reach them. No baseline was raised and no rule disabled.
+
 ## 0.18.0 — 2026-12-25
 
 MINOR, pre-1.0, with no source break. The CoreKit requirement is unchanged (0.25.0).
