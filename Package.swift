@@ -25,7 +25,18 @@ let package = Package(
     //     inspection, unproven on Windows` and tracked as backlog afb8cd83.
     //     Nothing here, in the README or in the CHANGELOG claims Windows
     //     support until that pipeline is green.
-    platforms: [.macOS(.v14)],
+    // iOS is declared for RESOLUTION ONLY, and nothing here compiles for it.
+    //     An iOS app that links a macOS-only product through this package needs
+    //     this floor to exist or SwiftPM applies a default below CoreKit's iOS
+    //     17.0, and resolution fails before any target is built. The consumer
+    //     gates the edge with `.when(platforms: [.macOS])`, so ShellKit itself is
+    //     never compiled for iOS — `Process`, which most of this package is
+    //     about, does not exist there.
+    //     STATUS: resolves on iOS, does not compile on iOS, by design. Backlog
+    //     def5d8af. A direct iOS consumer gets missing-API errors rather than a
+    //     manifest refusal; the honest fix is a product split, which is a fleet
+    //     API decision and is tracked separately.
+    platforms: [.macOS(.v14), .iOS(.v17)],
     products: [
         .library(name: "ShellKit", targets: ["ShellKit"]),
         .library(name: "ShellKitTerminal", targets: ["ShellKitTerminal"]),
