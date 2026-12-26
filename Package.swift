@@ -36,7 +36,27 @@ let package = Package(
     //     def5d8af. A direct iOS consumer gets missing-API errors rather than a
     //     manifest refusal; the honest fix is a product split, which is a fleet
     //     API decision and is tracked separately.
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    // Every Apple platform the fleet's products ship on, each at CoreKit's own
+    //     declared floor (CoreKit/Package.swift) — a floor is never invented here.
+    //     iOS 17 / macOS 14 / tvOS 18 / visionOS 1 are CoreKit's four. tvOS is 18
+    //     and not 17 because CoreKit raised it deliberately: an UNDECLARED platform
+    //     builds at SwiftPM's oldest supported version for it, and a consuming app
+    //     CANNOT override a dependency's floor. The same mechanism is why these
+    //     entries must exist here at all.
+    //     WATCHOS IS DELIBERATELY ABSENT: CoreKit declares no watchOS floor, so there
+    //     is none to copy. Declaring one here would invent a number AND reproduce the
+    //     exact defect CoreKit's tvOS comment records — ShellKit would pin watchOS
+    //     while CoreKit resolved at SwiftPM's default. watchOS has to land in CoreKit
+    //     first; see backlog, and the report on #72.
+    //     WATCHOS 10 IS DERIVED, NOT COPIED, and it is the one floor here with no
+    //     direct CoreKit counterpart: CoreKit declares iOS 17 / macOS 14 / tvOS 18 /
+    //     visionOS 1 and NO watchOS. Rather than invent a number, this applies
+    //     CoreKit's own stated rule for visionOS — "the release that matches iOS 17,
+    //     the iOS floor above" — to watchOS, whose iOS 17 contemporary is watchOS 10.
+    //     The durable fix is for CoreKit to declare watchOS so there is one source;
+    //     until then this floor is higher than the SwiftPM default CoreKit resolves
+    //     at, which is the safe direction (a consumer may require newer, never older).
+    platforms: [.macOS(.v14), .iOS(.v17), .tvOS(.v18), .visionOS(.v1), .watchOS(.v10)],
     products: [
         .library(name: "ShellKit", targets: ["ShellKit"]),
         .library(name: "ShellKitTerminal", targets: ["ShellKitTerminal"]),

@@ -95,3 +95,45 @@ with a delay on it.
 ### Limiting concurrency
 
 - ``AsyncSemaphore``
+
+## Platform support
+
+| Platform | Floor | Resolves | Compiles | Runs | Why |
+|---|---|---|---|---|---|
+| macOS | 14 | yes | yes | **yes** | the reference platform |
+| Linux (musl/glibc) | n/a | yes | yes | **yes** | gated by `.woodpecker/linux-build.yml`, which runs the whole suite |
+| iOS | 17 | yes | no | no | no `Process`, no `fork`/`posix_spawn`, no shell, sandboxed filesystem |
+| tvOS | 18 | yes | no | no | same |
+| visionOS | 1 | yes | no | no | same |
+| watchOS | 10 | yes | no | no | same |
+| Windows | n/a | yes | unproven | unproven | `canImport(WinSDK)` branches exist but no Windows toolchain has compiled them (backlog afb8cd83) |
+
+**What "resolves but does not compile" means, and why it is deliberate.**
+Declaring an Apple platform here is a RESOLUTION CONTRACT, not a support claim.
+SwiftPM builds a dependency at the DEPENDENCY's own floor, never the app's, so a
+package that omits a platform is resolved at SwiftPM's oldest version for it. That
+is not hypothetical: before these floors existed, building a ShellKit consumer for
+iOS failed with
+
+    error: The package product 'CoreKit-product' requires minimum platform version
+    17.0 for the iOS platform, but this target supports 15.0 (in target 'ShellKit')
+
+— ShellKit defaulted to iOS 15.0, under CoreKit's 17.0, and resolution died before
+any file compiled. A consuming app CANNOT fix this, which is why the floors live
+here. CoreKit's own `Package.swift` records the same mechanism for tvOS.
+
+Every floor above is CoreKit's own declared floor, never invented. The single
+exception is **watchOS 10**, which CoreKit does not declare: it applies CoreKit's
+stated rule for visionOS ("the release that matches iOS 17") to watchOS, whose iOS
+17 contemporary is watchOS 10. The durable fix is for CoreKit to declare watchOS so
+one source governs all consumers.
+
+**Linking ShellKit from an app that also ships on iOS.** Gate the dependency edge
+with `.when(platforms: [.macOS])`. The package then resolves everywhere and compiles
+only where `Process` exists. A DIRECT iOS consumer gets missing-API errors rather
+than a manifest refusal; the honest fix for that is a product split separating the
+portable process-tracking vocabulary from the spawning implementation, which is a
+fleet API decision tracked as backlog `def5d8af` and deliberately NOT taken here.
+Today the portable half already exists: CoreKit 0.25.0 ships the neutral
+`WorkLedger` / `TrackedWork` contract, and an iOS app that wants process-tracking
+types links CoreKit rather than ShellKit.
