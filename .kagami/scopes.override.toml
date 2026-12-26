@@ -350,3 +350,13 @@ test_file_patterns = ["**/ShellKitTests/KagamiScopeFloorRatchetTests.swift"]
 expected_test_min = 1
 timeout_seconds = 300
 description = "ShellKit — a kagami scope may not declare a floor above the number of tests its own declared files hold. Added after 7fe252d raised ShellKitDocs to 17 while adding no doc test: the scope then passed 16/16 and still exited 2, which reads as a DocC or runner fault and is a registry one. Run: kagami test --scope ShellKitScopeFloors"
+
+[[scopes]]
+name = "ShellKitPlatformDeclaration"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["PlatformDeclarationTests"]
+test_file_patterns = ["**/ShellKitTests/Portability/PlatformDeclarationTests.swift"]
+# 5 tests. Measured (run 7AACB48E), not chosen.
+expected_test_min = 5
