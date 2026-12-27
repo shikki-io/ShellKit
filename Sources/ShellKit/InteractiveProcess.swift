@@ -164,6 +164,8 @@ public enum ExecutableResolver {
 /// resource-owning**, and what moved out is the only thing the lock was
 /// and the reason for it are stated once. This type holds no lock of its own.
 ///
+#if os(macOS) || os(Linux)
+
 public final class InteractiveProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL.
     public static let terminationGrace: TimeInterval = 2.0
@@ -440,3 +442,61 @@ private final class BoundedSink: Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 }
+
+#else
+
+/// Off macOS and Linux there is no child to talk to: no `Process`, no pipes to a spawned program,
+/// and a sandboxed app may not spawn one. The type EXISTS so a package that links ShellKit
+/// compiles; CONSTRUCTION REFUSES, so there is no instance whose `sendLine` could silently go
+/// nowhere. ``PlatformPaths`` and ``ExecutableResolver`` above are pure path logic and stay
+/// available on every platform.
+public final class InteractiveProcess: Sendable {
+
+    public static let terminationGrace: TimeInterval = 2.0
+    public static let stderrCapacity = 64 * 1024
+
+    public init(
+        executablePath: String,
+        arguments: [String] = [],
+        environment: [String: String] = [:],
+        environmentMode: ChildEnvironmentMode = .merge,
+        currentDirectory: String? = nil
+    ) throws {
+        throw ShellError.unsupportedPlatform(
+            args: [executablePath] + arguments, platform: ShellPlatform.current)
+    }
+
+    /// Unreachable: `init` always throws here, so no instance exists to ask. Present because the
+    /// type's shape is part of the contract a caller compiles against.
+    public var processIdentifier: Int32 { -1 }
+
+    /// Unreachable, as ``processIdentifier``.
+    public var isRunning: Bool { false }
+
+    /// Unreachable, as ``processIdentifier``.
+    public var stderrText: String { "" }
+
+    /// Unreachable, as ``processIdentifier``.
+    public func sendLine(_ data: Data) throws {
+        throw ShellError.unsupportedPlatform(args: [], platform: ShellPlatform.current)
+    }
+
+    /// Unreachable, as ``processIdentifier``.
+    public func sendLine(_ text: String) throws {
+        throw ShellError.unsupportedPlatform(args: [], platform: ShellPlatform.current)
+    }
+
+    /// Unreachable, as ``processIdentifier``.
+    public func closeInput() {}
+
+    /// Unreachable, as ``processIdentifier``.
+    public func readLine(deadline: Date) -> Data? { nil }
+
+    /// Unreachable, as ``processIdentifier``.
+    public func readLineString(deadline: Date) -> String? { nil }
+
+    /// Unreachable, as ``processIdentifier``.
+    public func terminate() -> ProcessStopOutcome { .alreadyExited }
+}
+
+#endif

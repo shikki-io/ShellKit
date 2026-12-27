@@ -1,6 +1,9 @@
 import CoreKit
 import Foundation
 
+// WHY: internal to the process layer and built on Foundation's Process, which does not exist off macOS/Linux. No public symbol is lost by guarding the whole file.
+#if os(macOS) || os(Linux)
+
 @available(*, noasync, message: "blocks the calling thread; from async code call run(_:) or runStreaming(_:)")
 extension TimedShellExecutor {
     /// Synchronous bridge over the same spawn core as ``runStreaming(_:cwd:env:timeout:stdin:onStdout:onStderr:onSpawn:)``:
@@ -154,3 +157,5 @@ private final class BlockingDrain: Sendable {
         return buffer.withLock { $0 }
     }
 }
+
+#endif

@@ -83,6 +83,9 @@ struct ChildSpec: Sendable {
 ///   * ``TerminalProcess`` gives it nothing, which is how Foundation inherits
 ///     the caller's own fd 0/1/2 — the one deliberate inheritance in the kit.
 ///
+// WHY: everything below builds a Foundation Process, which does not exist off macOS/Linux; the types above are plain data and stay.
+#if os(macOS) || os(Linux)
+
 /// See ``TimedShellExecutor/launchPlan(for:)`` for why absolute-versus-bare is
 /// load-bearing on macOS: `/usr/bin/env` is SIP-restricted, and the kernel
 /// strips every `DYLD_*` from a restricted process's environment, so a child
@@ -115,3 +118,5 @@ func makeChildProcess(_ spec: ChildSpec) -> Process {
     }
     return process
 }
+
+#endif

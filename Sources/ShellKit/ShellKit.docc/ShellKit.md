@@ -102,11 +102,29 @@ with a delay on it.
 |---|---|---|---|---|---|
 | macOS | 14 | yes | yes | **yes** | the reference platform |
 | Linux (musl/glibc) | n/a | yes | yes | **yes** | gated by `.woodpecker/linux-build.yml`, which runs the whole suite |
-| iOS | 17 | yes | no | no | no `Process`, no `fork`/`posix_spawn`, no shell, sandboxed filesystem |
-| tvOS | 18 | yes | no | no | same |
-| visionOS | 1 | yes | no | no | same |
-| watchOS | 10 | yes | no | no | same |
+| iOS | 17 | yes | **yes** | no | compiles since 0.20.0; every spawn throws `ShellError.unsupportedPlatform` |
+| tvOS | 18 | yes | **yes** | no | same |
+| visionOS | 1 | yes | **yes** | no | same |
+| watchOS | 10 | yes | **yes** | no | same |
 | Windows | n/a | yes | unproven | unproven | `canImport(WinSDK)` branches exist but no Windows toolchain has compiled them (backlog afb8cd83) |
+
+**0.20.0 changed the `Compiles` column, not the `Runs` column.** Until 0.20.0 the four
+non-macOS Apple platforms resolved and then failed to build: 16 source files named `Process`
+and none carried a platform guard, so a consumer that declared iOS could link ShellKit and not
+compile it. That was documented rather than hidden — the table said `Compiles: no` — but a
+documented hole is still a hole, and it was ShikkiMCP hitting it that found this.
+
+They now COMPILE. They still cannot RUN a child process, because the platform has none: no
+`Process`, no `posix_spawn`, no `fork`, no shell. Every entry point that would have spawned
+throws `ShellError/unsupportedPlatform(args:platform:)`, which names both the command and the
+platform. Nothing silently no-ops: `DetachedProcess` and `InteractiveProcess` refuse at
+construction, so no instance exists to do nothing quietly, and a `ProcessStopRequest` records
+the ask while reporting `outcome == nil` rather than claiming a stop it never observed.
+
+MEASURED, every declared platform, 2026-12-27: macOS, iOS, tvOS, visionOS and watchOS each
+BUILD SUCCEEDED with 0 errors (`xcodebuild -scheme ShellKit-Package`), and Linux built in a
+`swift:6.4` container. The static musl SDK on this machine is 6.4.2 against a 6.4.4 toolchain
+and cannot cross-compile at all — a container is the proof that works here.
 
 **What "resolves but does not compile" means, and why it is deliberate.**
 Declaring an Apple platform here is a RESOLUTION CONTRACT, not a support claim.

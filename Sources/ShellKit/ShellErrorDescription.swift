@@ -19,6 +19,11 @@ extension ShellError: LocalizedError {
             return "`\(Self.command(args))` exceeded its \(Self.seconds(limit)) limit and was killed"
         case .launchFailed(let args, let underlying):
             return "`\(Self.command(args))` failed to launch: \(underlying)"
+        case .unsupportedPlatform(let args, let platform):
+            return
+                "`\(Self.command(args))` cannot run on \(platform): it has no child processes "
+                + "(no Process, no posix_spawn, no shell). ShellKit refused rather than report a "
+                + "success that never happened."
         }
     }
 
