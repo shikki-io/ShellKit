@@ -96,8 +96,10 @@ public final class ProcessStopRequest: Sendable {
     /// Everything guarded, in one value, so "remember the request" and "claim
     /// the delivery" happen under a single acquisition and cannot interleave.
     private struct State: Sendable {
-        /// The running child, present only between the spawn and the return.
-        var process: Process?
+        #if os(macOS) || os(Linux)
+            /// The running child, present only between the spawn and the return.
+            var process: Process?
+        #endif
         /// Whether the CALLER asked for a stop. Cancellation does not set this.
         var requested = false
         /// A stop — from either source — arrived before there was a child to
@@ -150,15 +152,25 @@ public final class ProcessStopRequest: Sendable {
 
     /// Claim the delivery, if there is a child and nobody has claimed it yet.
     private func requestStop(markRequestedByCaller: Bool) {
-        guard let target = state.withLock({ state -> Process? in
-            if markRequestedByCaller { state.requested = true }
-            state.pendingWithoutChild = state.process == nil
-            guard !state.delivered, let process = state.process else { return nil }
-            state.delivered = true
-            return process
-        }) else { return }
-        deliver(to: target)
+        #if os(macOS) || os(Linux)
+            guard let target = state.withLock({ state -> Process? in
+                if markRequestedByCaller { state.requested = true }
+                state.pendingWithoutChild = state.process == nil
+                guard !state.delivered, let process = state.process else { return nil }
+                state.delivered = true
+                return process
+            }) else { return }
+            deliver(to: target)
+        #else
+            // WHY: no spawner here can succeed, so there is never a child and pendingWithoutChild stays true.
+            state.withLock { state in
+                if markRequestedByCaller { state.requested = true }
+                state.pendingWithoutChild = true
+            }
+        #endif
     }
+
+#if os(macOS) || os(Linux)
 
     /// Hand the request the child it governs.
     ///
@@ -197,4 +209,6 @@ public final class ProcessStopRequest: Sendable {
             state.withLock { $0.outcome = outcome }
         }
     }
+
+#endif
 }

@@ -34,6 +34,37 @@ public enum ShellError: Error, Sendable {
     case timeout(args: [String], limit: TimeInterval)
     /// Process failed to launch (posix_spawn error).
     case launchFailed(args: [String], underlying: String)
+    /// The platform has no way to run a child process, so the call was REFUSED rather than faked.
+    ///
+    /// iOS, tvOS, watchOS and visionOS have no `Process`, no `posix_spawn`, no `fork` and no shell
+    /// to run: a sandboxed app cannot spawn anything. ShellKit still COMPILES there, so a package
+    /// that merely links it builds, and every entry point that would have launched something throws
+    /// this instead. Never a silent no-op — a shell call that quietly returns success is a lie that
+    /// surfaces far from its cause.
+    case unsupportedPlatform(args: [String], platform: String)
+}
+
+// MARK: - ShellPlatform
+
+/// The platform a refusal names, so an error says WHERE it was refused and not merely that it was.
+public enum ShellPlatform {
+    public static var current: String {
+        #if os(macOS)
+            return "macOS"
+        #elseif os(Linux)
+            return "Linux"
+        #elseif os(iOS)
+            return "iOS"
+        #elseif os(tvOS)
+            return "tvOS"
+        #elseif os(watchOS)
+            return "watchOS"
+        #elseif os(visionOS)
+            return "visionOS"
+        #else
+            return "this platform"
+        #endif
+    }
 }
 
 // MARK: - ShellStreamOptions

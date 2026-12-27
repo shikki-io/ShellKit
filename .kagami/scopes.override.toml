@@ -360,3 +360,13 @@ type_patterns = ["PlatformDeclarationTests"]
 test_file_patterns = ["**/ShellKitTests/Portability/PlatformDeclarationTests.swift"]
 # 5 tests. Measured (run 7AACB48E), not chosen.
 expected_test_min = 5
+
+[[scopes]]
+name = "ShellKitUnsupportedPlatformRefusal"
+description = "the typed refusal ShellKit throws where a platform has no child processes"
+test_target_name = "ShellKitTests"
+type_patterns = ["UnsupportedPlatformRefusalTests"]
+test_file_patterns = ["**/ShellKitTests/Portability/UnsupportedPlatformRefusalTests.swift"]
+timeout_seconds = 120
+# Placeholder until a run records; set from the MEASURED count, never chosen.
+expected_test_min = 5
