@@ -159,6 +159,25 @@ to log what happened, not to branch on immediately. A `nil` outcome means "no
 stop has finished" — never "it stopped cleanly", which is the distinction
 ``ProcessStopOutcome`` exists to keep.
 
+## When the command really needs a shell
+
+Every API above takes an ARRAY of arguments, and an array needs no quoting: the
+words go to the child exactly as written, and no shell ever sees them. That is
+the reason to prefer them, and it is why most code here should never quote
+anything.
+
+A shell is needed only when the command uses shell syntax — a pipeline, a
+redirection, `&&`. Then the whole script is one string, and any value
+interpolated into it must be quoted or the shell will read it as syntax:
+
+```swift
+let script = "grep -c " + ShellQuoting.singleQuoted(pattern) + " < " + ShellQuoting.singleQuoted(path)
+let result = try TimedShellExecutor.runBlocking([HostPath.sh, "-c", script], timeout: 10)
+```
+
+Without ``ShellQuoting``, a `pattern` of `$(rm -rf ~)` is not data — it is a
+command the shell runs. Quoting is what makes it data again.
+
 ## A child that outlives the caller
 
 <!-- snippet: detachedDaemon — kept identical to DocumentationSnippetTests.swift by DocumentationFenceRatchetTests -->

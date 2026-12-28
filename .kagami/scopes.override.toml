@@ -370,3 +370,17 @@ test_file_patterns = ["**/ShellKitTests/Portability/UnsupportedPlatformRefusalTe
 timeout_seconds = 120
 # Placeholder until a run records; set from the MEASURED count, never chosen.
 expected_test_min = 5
+
+[[scopes]]
+name = "ShellKitQuoting"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["ShellQuotingTests", "ShellQuoting"]
+test_file_patterns = [
+    "**/ShellKitTests/ShellQuotingTests.swift",
+]
+# New scope on 2026-12-28, floor set to the suite's actual population (8).
+# Five shape cases, one round trip over every hostile input, and two that
+# assert the shell did not ACT on metacharacters handed to it as data.
+expected_test_min = 8
