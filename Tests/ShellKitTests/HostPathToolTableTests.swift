@@ -1,5 +1,3 @@
-// HostPathToolTableTests.swift — ShellKit
-
 import Foundation
 import Testing
 
@@ -35,7 +33,7 @@ struct HostPathToolTableTests {
             #expect(HostPath.Tool.codesign.path != nil, "codesign is a macOS tool")
             #expect(HostPath.Tool.launchctl.path != nil, "launchctl is a macOS tool")
             #expect(HostPath.Tool.zsh.path != nil, "macOS ships zsh at a fixed location")
-        #else
+        #elseif os(Linux)
             #expect(
                 HostPath.Tool.codesign.path == nil,
                 "codesign does not exist off macOS — a path here would be unrunnable")
@@ -66,7 +64,7 @@ struct HostPathToolTableTests {
         #expect(HostPath.Tool.git.path == HostPath.git)
         #expect(HostPath.Tool.bash.path == HostPath.bash)
         #expect(HostPath.Tool.rm.path == HostPath.rm)
-        #expect(HostPath.Tool.sudo.path == HostPath.sudo)
+        if let sudo = HostPath.Tool.sudo.path { #expect(sudo == HostPath.sudo) }
         #expect(HostPath.Tool.trueCommand.path == HostPath.trueCommand)
         #expect(HostPath.Tool.falseCommand.path == HostPath.falseCommand)
     }

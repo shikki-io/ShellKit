@@ -92,24 +92,37 @@ extension HostPath {
             case .git: HostPath.git
             case .bash: HostPath.bash
             case .rm: HostPath.rm
-            case .sudo: HostPath.sudo
+            case .sudo:
+                #if os(macOS)
+                    HostPath.sudo
+                #elseif os(Linux)
+                    nil
+                #else
+                    nil
+                #endif
             case .trueCommand: HostPath.trueCommand
             case .falseCommand: HostPath.falseCommand
             case .zsh:
                 #if os(macOS)
                     HostPath.absolute("bin", "zsh")
+                #elseif os(Linux)
+                    nil
                 #else
                     nil
                 #endif
             case .launchctl:
                 #if os(macOS)
                     HostPath.absolute("bin", "launchctl")
+                #elseif os(Linux)
+                    nil
                 #else
                     nil
                 #endif
             case .codesign:
                 #if os(macOS)
                     HostPath.absolute("usr", "bin", "codesign")
+                #elseif os(Linux)
+                    nil
                 #else
                     nil
                 #endif
