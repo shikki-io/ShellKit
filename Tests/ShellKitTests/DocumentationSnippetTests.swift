@@ -90,6 +90,17 @@ enum DocSnippet {
         return result.exitCode
     }
 
+    // MARK: ShellQuoting — a value interpolated into a shell script
+
+    /// The fence in `ChoosingAProcessAPI.md`. `pattern` and `path` arrive as
+    /// parameters because the point of the example is that UNTRUSTED text can
+    /// be put into a shell script safely.
+    static func quotedIntoAShellScript(pattern: String, path: String) throws -> Int32 {
+        let script = "grep -c " + ShellQuoting.singleQuoted(pattern) + " < " + ShellQuoting.singleQuoted(path)
+        let result = try TimedShellExecutor.runBlocking([HostPath.sh, "-c", script], timeout: 10)
+        return result.exitCode
+    }
+
     // MARK: ShellDeadline.unbounded — a run with no deadline
 
     static func noDeadline() async throws -> Int32 {

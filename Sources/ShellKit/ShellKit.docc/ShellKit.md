@@ -88,6 +88,10 @@ with a delay on it.
 - ``ExecutableResolver``
 - ``PlatformPaths``
 
+### Quoting a word for a shell
+
+- ``ShellQuoting``
+
 ### Terminal signals
 
 - ``TerminalSignal``
