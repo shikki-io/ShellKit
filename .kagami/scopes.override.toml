@@ -255,9 +255,12 @@ name = "ShellKitProcessGroup"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
-type_patterns = ["ProcessGroupStopTests"]
-test_file_patterns = ["**/ShellKitTests/ProcessGroupStopTests.swift"]
-expected_test_min = 6
+type_patterns = ["ProcessGroupStopTests", "ProcessGroupTests"]
+test_file_patterns = [
+    "**/ShellKitTests/ProcessGroupStopTests.swift",
+    "**/ShellKitTests/ProcessGroupTests.swift",
+]
+expected_test_min = 12
 timeout_seconds = 300
 description = "ShellKit — a stop reaches the whole process group, grandchildren included. Run: kagami test --scope ShellKitProcessGroup --strict"
 
