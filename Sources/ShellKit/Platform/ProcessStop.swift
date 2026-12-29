@@ -61,6 +61,13 @@ public enum ProcessStopOutcome: String, Sendable, Equatable, CustomStringConvert
     public var wasHardKilled: Bool { self == .hardTerminated }
 }
 
+// WHY: the stop ladder signals a live child; ProcessStopOutcome above is a plain value and stays available everywhere.
+/// How long to wait for a SIGKILLed child to become observably gone: generous
+/// enough for a loaded machine, bounded so this can never itself be the hang.
+let killConfirmationWindow: TimeInterval = 2.0
+
+#if os(macOS) || os(Linux)
+
 /// Deliver this platform's "please exit" request.
 ///
 /// - Returns: `true` when a genuinely graceful request was delivered, so the
@@ -131,9 +138,6 @@ func stopProcess(_ process: Process, grace: TimeInterval, poll: TimeInterval = 0
     return .hardTerminated
 }
 
-/// How long to wait for a SIGKILLed child to become observably gone: generous
-/// enough for a loaded machine, bounded so this can never itself be the hang.
-let killConfirmationWindow: TimeInterval = 2.0
 
 private func awaitExitObservable(_ process: Process, poll: TimeInterval) {
     let deadline = Date().addingTimeInterval(killConfirmationWindow)
@@ -187,3 +191,5 @@ func stopProcessAsync(_ process: Process, grace: TimeInterval, poll: TimeInterva
     sweepProcessGroup(group)
     return .hardTerminated
 }
+
+#endif

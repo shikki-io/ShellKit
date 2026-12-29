@@ -79,6 +79,8 @@ public enum TerminalAttachment: Sendable {
     /// EOF rather than the caller's keystrokes.
     case handles(stdin: FileHandle?, stdout: FileHandle, stderr: FileHandle)
 
+    // WHY: configures a live child; there is none off macOS/Linux.
+    #if os(macOS) || os(Linux)
     /// Point `process` at these descriptors.
     func apply(to process: Process) {
         switch self {
@@ -90,6 +92,7 @@ public enum TerminalAttachment: Sendable {
             process.standardError = stderr
         }
     }
+    #endif
 }
 
 // MARK: - TerminalProcess
@@ -165,6 +168,7 @@ public enum TerminalProcess {
         stop: ProcessStopRequest? = nil,
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> TerminalRunResult {
+        #if os(macOS) || os(Linux)
         let start = Date()
         let process = makeChildProcess(ChildSpec(args: args, cwd: cwd, env: env))
         attachment.apply(to: process)
@@ -203,5 +207,8 @@ public enum TerminalProcess {
         try Task.checkCancellation()
 
         return result
+        #else
+            throw ShellError.unsupportedPlatform(args: args, platform: ShellPlatform.current)
+        #endif
     }
 }

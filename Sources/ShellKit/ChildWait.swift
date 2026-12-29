@@ -6,6 +6,9 @@
 import CoreKit
 import Foundation
 
+// WHY: internal to the process layer and built on Foundation's Process, which does not exist off macOS/Linux. No public symbol is lost by guarding the whole file.
+#if os(macOS) || os(Linux)
+
 ///  Launch a child and await its exit: the deadline ladder, the stop request, the
 ///  double-resume guard and the Linux kernel-status race, in ONE place.
 ///
@@ -128,3 +131,5 @@ func launchAndAwaitExit(
         firedLimit: firedLimit.withLock { $0 }
     )
 }
+
+#endif

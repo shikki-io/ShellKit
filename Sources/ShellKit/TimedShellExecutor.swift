@@ -329,6 +329,7 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         onStderr: (@Sendable (Data) -> Void)? = nil,
         onSpawn: (@Sendable (Int32) -> Void)? = nil
     ) async throws -> ShellCommandResult {
+        #if os(macOS) || os(Linux)
         let start = Date()
         let args = spec.args
 
@@ -380,6 +381,10 @@ public actor TimedShellExecutor: ShellExecutorProtocol {
         try Task.checkCancellation()
 
         return ShellCommandResult(exitCode: exitCode, stdout: stdout, stderr: stderr, duration: duration)
+        #else
+            // WHY: the one chokepoint every public run()/runStreaming() funnels through.
+            throw ShellError.unsupportedPlatform(args: spec.args, platform: ShellPlatform.current)
+        #endif
     }
 }
 

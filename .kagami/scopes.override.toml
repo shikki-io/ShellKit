@@ -29,8 +29,9 @@ test_target_name = "ShellKitTests"
 # enforced on Linux while looking tightened. The script now joins a multi-line
 # array and reds on a floor it cannot enforce, so the trap is disarmed at both
 # ends — but one line is still the convention every sibling here follows.
-type_patterns = ["ShellErrorDescriptionTests", "TimedShellExecutorTests", "PipeDrainCancellationTests", "RunBlockingTests", "RunStreamingOnSpawnTests", "TimedShellExecutorStdinTests", "PipePumpEOFTests", "ChildSignalDispositionTests"]
+type_patterns = ["HostPathToolTableTests", "ShellErrorDescriptionTests", "TimedShellExecutorTests", "PipeDrainCancellationTests", "RunBlockingTests", "RunStreamingOnSpawnTests", "TimedShellExecutorStdinTests", "PipePumpEOFTests", "ChildSignalDispositionTests"]
 test_file_patterns = [
+    "**/ShellKitTests/HostPathToolTableTests.swift",
     "**/ShellKitTests/TimedShellExecutorTests.swift",
     "**/ShellKitTests/PipeDrainCancellationTests.swift",
     "**/ShellKitTests/RunBlockingTests.swift",
@@ -44,7 +45,7 @@ test_file_patterns = [
 # 12 -> 35, raised because the POPULATION grew, never to make a run fit: the
 # old floor of 12 sat under an actual 23 (18 + 5). 35 = 18 + 5 + 5 + 3 + 3 + 1,
 # and it is the number a --strict run measures, not an estimate.
-expected_test_min = 43
+expected_test_min = 49
 timeout_seconds = 600
 description = "ShellKit — TimedShellExecutor: pipe/deadlock, timeout, concurrency cap, exit codes, and the launch plan (absolute executable execs directly so DYLD_* survive)."
 
@@ -255,9 +256,12 @@ name = "ShellKitProcessGroup"
 language = "swift"
 package_path = "."
 test_target_name = "ShellKitTests"
-type_patterns = ["ProcessGroupStopTests"]
-test_file_patterns = ["**/ShellKitTests/ProcessGroupStopTests.swift"]
-expected_test_min = 6
+type_patterns = ["ProcessGroupStopTests", "ProcessGroupTests"]
+test_file_patterns = [
+    "**/ShellKitTests/ProcessGroupStopTests.swift",
+    "**/ShellKitTests/ProcessGroupTests.swift",
+]
+expected_test_min = 12
 timeout_seconds = 300
 description = "ShellKit — a stop reaches the whole process group, grandchildren included. Run: kagami test --scope ShellKitProcessGroup --strict"
 
@@ -360,3 +364,27 @@ type_patterns = ["PlatformDeclarationTests"]
 test_file_patterns = ["**/ShellKitTests/Portability/PlatformDeclarationTests.swift"]
 # 5 tests. Measured (run 7AACB48E), not chosen.
 expected_test_min = 5
+
+[[scopes]]
+name = "ShellKitUnsupportedPlatformRefusal"
+description = "the typed refusal ShellKit throws where a platform has no child processes"
+test_target_name = "ShellKitTests"
+type_patterns = ["UnsupportedPlatformRefusalTests"]
+test_file_patterns = ["**/ShellKitTests/Portability/UnsupportedPlatformRefusalTests.swift"]
+timeout_seconds = 120
+# Placeholder until a run records; set from the MEASURED count, never chosen.
+expected_test_min = 5
+
+[[scopes]]
+name = "ShellKitQuoting"
+language = "swift"
+package_path = "."
+test_target_name = "ShellKitTests"
+type_patterns = ["ShellQuotingTests", "ShellQuoting"]
+test_file_patterns = [
+    "**/ShellKitTests/ShellQuotingTests.swift",
+]
+# New scope on 2026-12-28, floor set to the suite's actual population (8).
+# Five shape cases, one round trip over every hostile input, and two that
+# assert the shell did not ACT on metacharacters handed to it as data.
+expected_test_min = 8

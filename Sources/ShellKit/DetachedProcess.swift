@@ -28,6 +28,8 @@ public enum DetachedOutput: Sendable, Equatable {
 /// front of it, and a task cancelled mid-grace leaves the child alive. So the
 /// handle and the teardown stay synchronous, and the only mutable state (the
 ///
+#if os(macOS) || os(Linux)
+
 public final class DetachedProcess: Sendable {
     /// How long SIGTERM gets before SIGKILL. Same contract as ``InteractiveProcess``.
     public static let terminationGrace: TimeInterval = 2.0
@@ -150,3 +152,39 @@ public final class DetachedProcess: Sendable {
         return stopProcess(process, grace: grace)
     }
 }
+
+#else
+
+/// Off macOS and Linux there is no child process to detach: no `Process`, no `posix_spawn`, no
+/// fork, and a sandboxed app may not spawn one at all. The type EXISTS so a package that merely
+/// links ShellKit compiles, and CONSTRUCTION REFUSES — there is deliberately no instance that
+/// could sit there quietly doing nothing.
+public final class DetachedProcess: Sendable {
+
+    public static let terminationGrace: TimeInterval = 2.0
+
+    public init(
+        _ args: [String],
+        environment: [String: String] = [:],
+        currentDirectory: String? = nil,
+        output: DetachedOutput = .discard
+    ) throws {
+        throw ShellError.unsupportedPlatform(args: args, platform: ShellPlatform.current)
+    }
+
+    /// Unreachable: `init` always throws here, so no instance exists to ask. Present because the
+    /// type's shape is part of the contract a caller compiles against, and answering the
+    /// "nothing is running" value rather than a plausible-looking one.
+    public var processIdentifier: Int32 { -1 }
+
+    /// Unreachable, as ``processIdentifier``.
+    public var isRunning: Bool { false }
+
+    /// Unreachable, as ``processIdentifier``.
+    public func exitCode() async -> Int32 { -1 }
+    public func terminate(grace: TimeInterval = DetachedProcess.terminationGrace) -> ProcessStopOutcome {
+        .alreadyExited
+    }
+}
+
+#endif

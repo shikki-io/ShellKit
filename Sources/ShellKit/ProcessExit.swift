@@ -9,6 +9,9 @@ import Musl
 import WinSDK
 #endif
 
+// WHY: extends Foundation's Process, which does not exist off macOS/Linux; nothing public is lost.
+#if os(macOS) || os(Linux)
+
 // MARK: - Process exit, as the kernel sees it
 
 extension Process {
@@ -116,3 +119,5 @@ extension Process {
         #endif
     }
 }
+
+#endif
