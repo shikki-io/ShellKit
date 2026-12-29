@@ -1,13 +1,3 @@
-// ShellQuoting.swift — ShellKit
-//
-// The fleet spelled this algorithm nine times. Eight of those copies were
-// byte-identical POSIX single-quote wrapping differing only in the parameter
-// name; the ninth escaped backslashes and newlines instead, which is a
-// different quoting context and is NOT what this type does. Centralising the
-// eight removes the only shell-safety primitive a caller previously had to
-// re-derive, and `TimedShellExecutor` callers that build a `/bin/sh -c` string
-// now have one door to it.
-
 /// Renders a string as a single shell word that `/bin/sh` passes through
 /// unchanged.
 ///
