@@ -1,9 +1,12 @@
-//
-//  ProcessGroup.swift
-//  ShellKit
-//
-
 import Foundation
+
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 
 /// Process-group signalling: the public face of the helpers in `PosixSignal.swift`.
 ///

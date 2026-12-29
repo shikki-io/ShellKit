@@ -27,7 +27,6 @@ struct ProcessGroupTests {
 
     @Test("a reaped child yields its own pid as a group, never -1")
     func reapedChildNeverYieldsMinusOne() {
-        // WHY: a pid this high is not live, so getpgid answers -1.
         let absent = pid_t(0x7FFF_FFFE)
         #expect(ProcessGroup.spawned(of: absent) == absent)
         #expect(ProcessGroup.spawned(of: absent) != -1)
@@ -35,14 +34,13 @@ struct ProcessGroupTests {
 
     @Test("sweeping the caller's own group is a no-op, not a suicide")
     func sweepRefusesTheCallersGroup() {
-        // WHY: reaching the kill would end this process — surviving IS the assertion.
         ProcessGroup.sweep(getpgrp())
         ProcessGroup.sweep(0)
         ProcessGroup.sweep(1)
         #expect(Bool(true))
     }
 
-    #if canImport(Darwin) || canImport(Glibc)
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
         /// MEASURED, and it corrected the premise this suite was written on.
         ///
         /// I expected a `Process` child to inherit the caller's group, making
@@ -76,7 +74,6 @@ struct ProcessGroupTests {
         func groupKillReapsTheGrandchild() throws {
             let child = Process()
             child.executableURL = URL(filePath: HostPath.sh)
-            // WHY: the shell exits at once and leaves a grandchild holding the group open.
             child.arguments = ["-c", "\(HostPath.sleep) 30 & exit 0"]
             try child.run()
             let pid = child.processIdentifier
@@ -85,7 +82,6 @@ struct ProcessGroupTests {
             child.waitUntilExit()
             #expect(child.isRunning == false)
 
-            // WHY: the grandchild outlives its parent — the orphan a pid kill misses.
             #expect(group > 1)
             ProcessGroup.sweep(group)
             #expect(ProcessGroup.leadsOwn(getpgrp()) == false)
