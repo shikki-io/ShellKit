@@ -3,6 +3,31 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.21.0 — 2026-12-29
+
+MINOR, pre-1.0. The CoreKit requirement is unchanged (0.25.0). One behaviour
+change, named below: `HostPath.Tool.sudo.path` now answers nil off macOS.
+
+**New — the process-group helpers are public API** (#75). `ProcessGroup.signalIfLeader(_:_:)`, `ProcessGroup.sweep(_:)` and `ProcessGroup.leadsOwn(_:)` were correct and `internal`, so every consumer outside ShellKit had to re-derive them. A child that forks its own children leaves grandchildren a pid-targeted kill never reaches; signalling the GROUP is what reaches them, and ShellKit is the fleet's process SSoT, so the rule belongs here rather than in each caller. `signalIfLeader` refuses to signal the caller's own group and refuses `-1`, the two values that turn a group kill into a weapon pointed at the caller.
+
+**New — the host-binary table is enumerable, and verifiable** (#76). `HostPath.Tool` is a `CaseIterable` enum over the tools ShellKit names, each answering `path` and `commandName`. The paths were named constants before, which cannot be walked, so no test could ask the machine whether they were right and a wrong location surfaced as a launch failure in whichever caller used it first.
+
+**Changed — `Tool.sudo` has no fixed path off macOS** (#76). It answered `/usr/bin/sudo` on every platform, which is false on a Linux image that does not install sudo. Off macOS it now answers nil, which is what a nil means in this type: the platform has no guaranteed fixed home for that tool, so resolve it through `ExecutableResolver`. `HostPath.sudo`, the named constant, is unchanged.
+
+**New — one shell-escaping primitive** (#77). `ShellQuoting.singleQuoted(_:)` renders a string as a single shell word that `/bin/sh` passes through unchanged. The fleet spelled this algorithm nine times; eight were byte-identical POSIX single-quote wrapping differing only in the parameter name. The ninth escaped backslashes and newlines, which is a different quoting context and deliberately not what this type does.
+
+**Fix — `Platform/ProcessGroup.swift` names every libc, and its suite runs on musl** (#75). The new shim carried none of the three `canImport` guards its siblings do, and its test gated on Darwin or glibc only, which excludes musl — the only Linux the fleet ships. Both are repaired, so the portability ratchet and the Linux suite pass.
+
+**Fix — the macOS-only `HostPath` cases state their Linux arm** (#76). Three path cases and their test named only an Apple condition, which leaves the non-Apple behaviour unstated.
+
+## 0.20.0 — 2026-12-27
+
+MINOR, pre-1.0, **with a source break**. Recorded here after the fact: 0.20.0 was tagged without a changelog entry, and the tag sat on `develop` rather than on `main`.
+
+**The break.** `ShellError` gains an `unsupportedPlatform(args:platform:)` case. Adding a case to a public enum breaks every exhaustive `switch` over it, so a consumer that switches on `ShellError` without a `default` stops compiling until it handles the new case. This entry first recorded "no source break", which was wrong: AIKit's `ShellRunner.describe(_:command:)` is such a switch and fails to build against 0.20.0 or later.
+
+**New — the four non-macOS Apple platforms compile, and refuse at runtime with a typed error** (#74). 0.19.0 declared iOS, tvOS, visionOS and watchOS so a dependent app could resolve this package; it did not make them build. The platform shims now compile everywhere and the entry points refuse with a typed error on a platform that has no `Process`, instead of failing to build.
+
 ## 0.19.0 — 2026-12-26
 
 MINOR, pre-1.0, with no source break and no behaviour change. The CoreKit requirement is unchanged (0.25.0). This release adds platform DECLARATIONS and the documentation that says what they do and do not mean; not one line of runtime code changed.
