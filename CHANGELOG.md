@@ -3,6 +3,22 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.22.0 — 2026-12-30
+
+MINOR, pre-1.0, **with no library change**. `Sources/` is byte-identical to
+0.21.0 — a consumer moving to this tag gets the same code. The release exists
+to carry a regression test and the changelog corrections.
+
+- A timed run is now covered against a child that spawns a grandchild holding
+  the write end of the pipe. Without process-group handling the parent waits on
+  a pipe nobody closes: the child exits, the grandchild inherits the descriptor,
+  and the read never reaches EOF, so the run hangs instead of timing out.
+  `ShellKitProcessGroup`'s floor moves 12 -> 13 so the scope cannot lose it.
+- The 0.20.0 and 0.21.0 entries, written on `main` during their own releases and
+  never carried back, are now on `develop`; 0.20.0's "no source break" claim is
+  corrected, since it added `ShellError.unsupportedPlatform(args:platform:)` and
+  adding a case to a public enum breaks every exhaustive switch over it.
+
 ## 0.21.0 — 2026-12-29
 
 MINOR, pre-1.0. The CoreKit requirement is unchanged (0.25.0). One behaviour
