@@ -22,7 +22,9 @@ change, named below: `HostPath.Tool.sudo.path` now answers nil off macOS.
 
 ## 0.20.0 — 2026-12-27
 
-MINOR, pre-1.0, with no source break. Recorded here after the fact: 0.20.0 was tagged without a changelog entry, and the tag sits on `develop` rather than on `main`.
+MINOR, pre-1.0, **with a source break**. Recorded here after the fact: 0.20.0 was tagged without a changelog entry, and the tag sat on `develop` rather than on `main`.
+
+**The break.** `ShellError` gains an `unsupportedPlatform(args:platform:)` case. Adding a case to a public enum breaks every exhaustive `switch` over it, so a consumer that switches on `ShellError` without a `default` stops compiling until it handles the new case. This entry first recorded "no source break", which was wrong: AIKit's `ShellRunner.describe(_:command:)` is such a switch and fails to build against 0.20.0 or later.
 
 **New — the four non-macOS Apple platforms compile, and refuse at runtime with a typed error** (#74). 0.19.0 declared iOS, tvOS, visionOS and watchOS so a dependent app could resolve this package; it did not make them build. The platform shims now compile everywhere and the entry points refuse with a typed error on a platform that has no `Process`, instead of failing to build.
 
