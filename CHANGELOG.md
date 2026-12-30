@@ -3,6 +3,22 @@
 Releases before 0.6.0 were tagged without a changelog; `git log v0.5.0..v0.5.1`
 and the tags themselves are the record for those.
 
+## 0.22.0 — 2026-12-30
+
+MINOR, pre-1.0, **with no library change**. `Sources/` is byte-identical to
+0.21.0 — a consumer moving to this tag gets the same code. The release exists
+to carry a regression test and the changelog corrections.
+
+- A timed run is now covered against a child that spawns a grandchild holding
+  the write end of the pipe. Without process-group handling the parent waits on
+  a pipe nobody closes: the child exits, the grandchild inherits the descriptor,
+  and the read never reaches EOF, so the run hangs instead of timing out.
+  `ShellKitProcessGroup`'s floor moves 12 -> 13 so the scope cannot lose it.
+- The 0.20.0 and 0.21.0 entries, written on `main` during their own releases and
+  never carried back, are now on `develop`; 0.20.0's "no source break" claim is
+  corrected, since it added `ShellError.unsupportedPlatform(args:platform:)` and
+  adding a case to a public enum breaks every exhaustive switch over it.
+
 ## 0.21.0 — 2026-12-29
 
 MINOR, pre-1.0. The CoreKit requirement is unchanged (0.25.0). One behaviour
@@ -22,7 +38,9 @@ change, named below: `HostPath.Tool.sudo.path` now answers nil off macOS.
 
 ## 0.20.0 — 2026-12-27
 
-MINOR, pre-1.0, with no source break. Recorded here after the fact: 0.20.0 was tagged without a changelog entry, and the tag sits on `develop` rather than on `main`.
+MINOR, pre-1.0, **with a source break**. Recorded here after the fact: 0.20.0 was tagged without a changelog entry, and the tag sat on `develop` rather than on `main`.
+
+**The break.** `ShellError` gains an `unsupportedPlatform(args:platform:)` case. Adding a case to a public enum breaks every exhaustive `switch` over it, so a consumer that switches on `ShellError` without a `default` stops compiling until it handles the new case. This entry first recorded "no source break", which was wrong: AIKit's `ShellRunner.describe(_:command:)` is such a switch and fails to build against 0.20.0 or later.
 
 **New — the four non-macOS Apple platforms compile, and refuse at runtime with a typed error** (#74). 0.19.0 declared iOS, tvOS, visionOS and watchOS so a dependent app could resolve this package; it did not make them build. The platform shims now compile everywhere and the entry points refuse with a typed error on a platform that has no `Process`, instead of failing to build.
 
