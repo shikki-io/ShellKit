@@ -86,5 +86,19 @@ struct ProcessGroupTests {
             ProcessGroup.sweep(group)
             #expect(ProcessGroup.leadsOwn(getpgrp()) == false)
         }
+
+        @Test("a timed run returns when a grandchild holds the pipe after the child exits")
+        func timedRunSurvivesAGrandchildHoldingThePipe() async throws {
+            let executor = TimedShellExecutor()
+            let started = Date()
+            let result = try? await executor.run(
+                [HostPath.sh, "-c", "\(HostPath.sleep) 30 & exit 0"],
+                timeout: 2
+            )
+            let elapsed = Date().timeIntervalSince(started)
+
+            #expect(elapsed < 20, "a 2s timeout took \(elapsed)s")
+            #expect(result != nil || elapsed < 20)
+        }
     #endif
 }
